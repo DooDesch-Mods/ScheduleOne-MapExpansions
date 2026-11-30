@@ -87,6 +87,13 @@ namespace MapExpansions
         public List<string> Exclude { get; private set; } = new();
 
         /// <summary>
+        /// Areas taken out of the copy's look, in the main world's coordinates like the template: every drawn triangle
+        /// that reaches into one is dropped and its part outside is drawn again. Colliders are not cut. A part drawn
+        /// from a static batch is cut only when the copy has <see cref="IndependentMesh"/>.
+        /// </summary>
+        public List<Bounds> Cuts { get; private set; } = new();
+
+        /// <summary>
         /// Boxes added to the copy, in the main world's coordinates like the template: panels with a loaded material for
         /// a side the original leaves open, and invisible blocks for a collider that would reach through the
         /// expansion's walls.
@@ -137,6 +144,7 @@ namespace MapExpansions
         {
             var c = (CopyDefinition)MemberwiseClone();
             c.Exclude = new List<string>(Exclude);
+            c.Cuts = new List<Bounds>(Cuts);
             c.Boxes = Boxes.Select(b => b.Clone()).ToList();
             return c;
         }

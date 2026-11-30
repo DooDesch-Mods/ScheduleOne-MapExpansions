@@ -61,8 +61,12 @@ namespace MapExpansions.World
                     return Outcome.Failed;
                 }
 
-                index.MeshUsers.TryGetValue(mesh.Pointer, out int users);
-                if (!batched && users > 1)
+                // Without a scene index (a fresh copy) every mesh the build does not own is the original's.
+                int users = 0;
+                bool shared = index != null
+                    ? index.MeshUsers.TryGetValue(mesh.Pointer, out users) && users > 1
+                    : !owner.Owned.Any(o => o != null && o.Pointer == mesh.Pointer);
+                if (!batched && shared)
                 {
                     Mesh clone;
                     if (mesh.isReadable)
@@ -73,7 +77,7 @@ namespace MapExpansions.World
                     else
                     {
                         clone = CloneGpu(mesh, owner);
-                        Core.Log.Msg($"carve: '{Path(mr.transform)}' shares the unreadable mesh '{mesh.name}' with {users - 1} other renderers; " +
+                        Core.Log.Msg($"carve: '{Path(mr.transform)}' shares the unreadable mesh '{mesh.name}' with " + (index != null ? $"{users - 1} other renderers" : "its original") + "; " +
                                      "it gets a copy from the GPU buffers");
                     }
                     mf.sharedMesh = clone;

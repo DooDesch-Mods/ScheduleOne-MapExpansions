@@ -4,6 +4,7 @@ using Il2CppFishNet.Object;
 using Il2CppFishNet.Observing;
 using Il2CppScheduleOne.Map;
 using Il2CppScheduleOne.Misc;
+using MapExpansions.Connections;
 using MapExpansions.Lifecycle;
 using MelonLoader;
 using UnityEngine;
@@ -400,6 +401,7 @@ namespace MapExpansions.World
                 Core.Log.Error($"copies: '{b.Id}' {owner} '{d.Id}': {copyLights.Length} lamps in the copy against {srcLights.Length} in {d.Source}; " +
                                "no lamp of it follows opening hours");
             Trim(b, d, owner, go);
+            CutLook(b, d, owner, go, move, assets);
             AddPanels(b, d, owner, go, move, assets);
             built.ZoneLights.RemoveAll(l => l == null);
             var nobs = go.GetComponentsInChildren<NetworkObject>(true);
@@ -638,6 +640,65 @@ namespace MapExpansions.World
             }
             if (zones == 0) Core.Log.Warning("copies: the main world has no access zone; no copied lamp follows opening hours");
             return ids;
+        }
+
+        /// <summary>
+        /// Cuts <see cref="CopyDefinition.Cuts"/> out of the placed copy's drawn meshes. A mesh the copy shares with the
+        /// original is cloned first, so the original keeps its triangles.
+        /// </summary>
+        private static void CutLook(BuiltExpansion b, CopyDefinition d, string owner, GameObject go, Matrix4x4 move, List<Object> assets)
+        {
+            var areas = d.Cuts.Where(c => c.size != Vector3.zero).ToList();
+            if (areas.Count == 0) return;
+            var scale = move.lossyScale;
+            var boxes = areas.Select(a => new OrientedBox(move.MultiplyPoint3x4(a.center), move.rotation, Vector3.Scale(a.extents, scale))).ToArray();
+            var reach = new int[boxes.Length];
+            int ownedBefore = b.Owned.Count, carved = 0, triangles = 0, batched = 0;
+            foreach (var mr in go.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr == null || !mr.enabled) continue;
+                if (mr.isPartOfStaticBatch) { batched++; continue; }
+                var filter = mr.GetComponent<MeshFilter>();
+                var mesh = filter != null ? filter.sharedMesh : null;
+                if (mesh != null)
+                {
+                    var world = WorldBounds(mesh.bounds, mr.transform.localToWorldMatrix);
+                    for (int i = 0; i < boxes.Length; i++)
+                        if (world.Intersects(WorldBounds(new Bounds(Vector3.zero, boxes[i].Half * 2f), Matrix4x4.TRS(boxes[i].Center, boxes[i].Rotation, Vector3.one))))
+                            reach[i]++;
+                }
+                var outcome = MeshCarver.CarveRenderer(mr, boxes, null, b, out int cut, mr.transform);
+                if (outcome == MeshCarver.Outcome.Failed)
+                    Core.Log.Error($"copies: '{b.Id}' {owner} copy '{d.Id}': cutting '{mr.name}' failed; see the carver line above");
+                if (outcome != MeshCarver.Outcome.Carved) continue;
+                carved++;
+                triangles += cut;
+            }
+            assets.AddRange(b.Owned.Skip(ownedBefore));
+            if (batched > 0)
+                Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': {batched} parts drawn from a static batch are not cut; set independentMesh on the copy");
+            for (int i = 0; i < areas.Count; i++)
+                if (reach[i] == 0)
+                    Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': cut {i} ({areas[i].min} to {areas[i].max}) reaches no drawn part of the copy");
+            int colliders = go.GetComponentsInChildren<Collider>(true).Count(c => c != null && !c.isTrigger && boxes.Any(box => c.bounds.Intersects(
+                WorldBounds(new Bounds(Vector3.zero, box.Half * 2f), Matrix4x4.TRS(box.Center, box.Rotation, Vector3.one)))));
+            if (colliders > 0)
+                Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': {colliders} colliders reach into the cuts and stay whole");
+            Core.Log.Msg($"copies: '{b.Id}' {owner} copy '{d.Id}': {areas.Count} cuts took {triangles} triangles out of {carved} parts");
+        }
+
+        private static Bounds WorldBounds(Bounds local, Matrix4x4 toWorld)
+        {
+            var c = toWorld.MultiplyPoint3x4(local.center);
+            var e = local.extents;
+            var x = toWorld.MultiplyVector(new Vector3(e.x, 0, 0));
+            var y = toWorld.MultiplyVector(new Vector3(0, e.y, 0));
+            var z = toWorld.MultiplyVector(new Vector3(0, 0, e.z));
+            var half = new Vector3(
+                Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x),
+                Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y),
+                Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z));
+            return new Bounds(c, half * 2f);
         }
 
         private static void Trim(BuiltExpansion b, CopyDefinition d, string owner, GameObject go)
