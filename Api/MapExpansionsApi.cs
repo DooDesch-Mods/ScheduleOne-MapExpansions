@@ -35,7 +35,7 @@ namespace MapExpansions
     public static class MapExpansionsApi
     {
         /// <summary>Version of this API. Raised when a public member changes.</summary>
-        public const string ApiVersion = "0.8.0";
+        public const string ApiVersion = "0.9.0";
 
         /// <summary>
         /// Raised when an expansion is placed and joined in the main world, once per world load. The argument is the
@@ -113,6 +113,12 @@ namespace MapExpansions
 
         /// <summary>True only after the selected state has been applied in this loaded world.</summary>
         public static bool IsWorldStateApplied(string expansionId) => WorldStates.IsApplied(expansionId);
+
+        /// <summary>
+        /// Parts of the expansion's standing property extensions that could not be built, such as a loading dock whose
+        /// slot another mod already uses. The rest of each extension stands. Empty when nothing was left out.
+        /// </summary>
+        public static IReadOnlyList<SkippedPart> GetSkippedParts(string expansionId) => SkippedParts.Of(expansionId);
 
         /// <summary>Ids of all registered expansions, in registration order.</summary>
         public static IReadOnlyList<string> Expansions => Registry.Ids;
