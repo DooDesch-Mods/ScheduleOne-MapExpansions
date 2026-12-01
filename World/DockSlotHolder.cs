@@ -13,11 +13,16 @@ namespace MapExpansions.World
     internal static class DockSlotHolder
     {
         private const string OwnPrefix = "MapExpansions.";
-        // Words that appear in many mod and object names and say nothing about who made the object.
+        // Words that appear in many mod and object names and say nothing about who made the object, plus the vanilla
+        // place and hierarchy names a dock's path runs through: a mod named "Storage Tweaks" is no trace of a dock
+        // under "Storage Unit".
         private static readonly HashSet<string> Generic = new(StringComparer.Ordinal)
         {
             "expansion", "expansions", "extended", "loading", "property", "properties", "schedule", "building", "better",
-            "fixed", "fixes", "improved", "custom", "docks", "delivery", "deliveries", "addon", "addons", "plugin"
+            "fixed", "fixes", "improved", "custom", "dock", "docks", "delivery", "deliveries", "addon", "addons", "plugin",
+            "sweatshop", "storage", "warehouse", "bungalow", "barn", "motel", "laundromat", "carwash", "manor", "hotel",
+            "region", "northtown", "westville", "downtown", "suburbia", "uptown", "district", "parking", "garage",
+            "container", "containers", "unit", "units", "room", "rooms", "shop", "store", "office", "house", "apartment"
         };
 
         /// <summary>Where the dock in the slot sits, and the mod name that matches it or empty.</summary>
@@ -55,7 +60,9 @@ namespace MapExpansions.World
                 string name = melon?.Info?.Name;
                 if (string.IsNullOrWhiteSpace(name) || name == "MapExpansions") continue;
                 string flatName = Flat(name);
-                if (flatName.Length >= 4 && flatPath.Contains(flatName)) return name;
+                // A name made only of generic words ("Loading Dock") would match every vanilla dock.
+                bool onlyGeneric = Words(name).All(w => Generic.Contains(w));
+                if (!onlyGeneric && flatName.Length >= 4 && flatPath.Contains(flatName)) return name;
                 if (Words(name).Any(w => w.Length >= 5 && !Generic.Contains(w) && flatPath.Contains(w))) return name;
             }
             return "";

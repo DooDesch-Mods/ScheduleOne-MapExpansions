@@ -267,20 +267,24 @@ namespace MapExpansions.World
                          $"with {lease.Tiles.Count} tiles, GUID {guid}");
         }
 
-        // A dock that cannot take its permanent slot costs only that dock: the rooms, bounds and workers of the
-        // extension stand without it, and the skipped part names the cause for the mod that asked for the state.
+        // A dock whose permanent slot another dock already holds costs only that dock: the rooms, bounds and workers of
+        // the extension stand without it, and the skipped part names the cause for the mod that asked for the state.
+        // Every other dock failure (template, placement, GUIDs, a missing earlier dock) fails the state as before.
         private static void ApplyDock(string expansion, PropertyExtensionDefinition def, Property prop, PropertyDockDefinition dock, PropertyExtensionLease lease)
         {
-            try { lease.Docks.Add(PropertyDocks.Apply(expansion, def.Id, prop, dock)); }
-            catch (Exception e)
-            {
-                var (where, holder) = DockSlotHolder.Describe(prop, dock.Index);
-                string reason = $"dock '{dock.Id}' needs slot {dock.Index} of '{def.PropertyCode}' and {e.Message}; {where}" +
-                                (holder.Length > 0 ? $", which matches {holder}" : ", which matches no loaded mod by name");
-                SkippedParts.Record(new SkippedPart(expansion, def.Id, "dock", dock.Id, def.PropertyCode, reason, holder));
-                Core.Log.Warning($"property extension: '{expansion}/{def.Id}' stands without its loading dock: {reason}. " +
-                                 "Report this to the author of the mod that added the other dock.");
-            }
+            int count = prop.LoadingDocks?.Length ?? 0;
+            DockIndexPolicy.BuildUnlessTaken(count, dock.Index,
+                () => lease.Docks.Add(PropertyDocks.Apply(expansion, def.Id, prop, dock)),
+                () =>
+                {
+                    var (where, holder) = DockSlotHolder.Describe(prop, dock.Index);
+                    string reason = $"dock '{dock.Id}' needs slot {dock.Index} of '{def.PropertyCode}', which another dock already holds " +
+                                    $"({count} dock(s) on the property); {where}" +
+                                    (holder.Length > 0 ? $", which matches {holder}" : ", which matches no loaded mod by name");
+                    SkippedParts.Record(new SkippedPart(expansion, def.Id, "dock", dock.Id, def.PropertyCode, reason, holder));
+                    Core.Log.Warning($"property extension: '{expansion}/{def.Id}' stands without its loading dock: {reason}. " +
+                                     "Report this to the author of the mod that added the other dock.");
+                });
         }
 
         internal static PropertyExtensionLease Apply(string expansion, PropertyExtensionDefinition def)
