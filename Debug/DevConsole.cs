@@ -53,6 +53,8 @@ namespace MapExpansions.Debug
     /// mxhide filter [on]              stop (or resume) drawing renderers and terrains whose path contains filter
     /// mxterrain filter [pixelError]   render settings of terrains whose name contains filter, optionally a new pixel error
     /// mxproperty code                 ownership, grids, loading docks, idle points and employees of a property
+    /// mxdock squat code [name] | free code | skipped [expansion]  take a property's next dock slot with a copy, free it, or
+    ///                                 list the parts extensions had to leave out
     /// mxheat code [on]                compare a property's tiles with its heatmap mask, and show or hide the temperature view
     /// mxagents                        NavMesh agents that are enabled but off the NavMesh
     /// mxarrest                        arrest the local player where they stand, as the police would
@@ -183,6 +185,7 @@ namespace MapExpansions.Debug
                     case "mxedges" when parts.Length > 7: Edges(V(parts, 1), V(parts, 4), string.Join(" ", parts, 7, parts.Length - 7)); break;
                     case "mxline" when parts.Length > 4: Line(F(parts[1]), F(parts[2]), F(parts[3]), F(parts[4]), parts.Length > 5 ? F(parts[5]) : 4f, parts.Length > 6 ? F(parts[6]) : 80f); break;
                     case "mxproperty" when parts.Length > 1: PropertyInfo(parts[1]); break;
+                    case "mxdock": DockSquat.Execute(parts); break;
                     case "mxheat" when parts.Length > 1: Heat(parts[1], parts.Length > 2 && parts[2] == "on"); break;
                     case "mxagents": Agents(); break;
                     case "mxarrest": Arrest(); break;
