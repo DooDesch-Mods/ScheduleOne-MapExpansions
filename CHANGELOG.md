@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.6.1] - 2026-12-02
+
+### Fixed
+- Workers reach an upgraded area again when furniture blocks another way in. A level doorway now always joins the new
+  floor to the old one.
+
 ## [1.6.0] - 2026-12-01
 
 ### Fixed
