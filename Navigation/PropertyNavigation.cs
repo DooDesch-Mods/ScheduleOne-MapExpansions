@@ -449,16 +449,30 @@ namespace MapExpansions.Navigation
                             blocked++;
                         }
                     }
-                // The first two authored probes straddle the doorway. A short seam joins separate NavMesh data.
+                // The first two authored probes straddle the doorway. A short seam joins separate NavMesh data. The bake runs
+                // without the player's placed items (on load they are not even spawned yet), so a path the query finds now
+                // can run through a passage a bed or rack closes later. A level doorway within seam reach therefore always
+                // gets its seams, three side by side across its width, so one item standing on a seam end does not cut the
+                // join. A probe pair with a step between them (stairs, a ramp) keeps one seam, laid only when the probes
+                // are not connected: a straight seam there would lead NPCs past the steps. None is safe past 2.5 m.
                 if (probes.Count >= 2)
                 {
+                    bool seamReach = Vector3.Distance(probes[0], probes[1]) <= 2.5f;
+                    bool level = Mathf.Abs(probes[0].y - probes[1].y) <= 0.3f;
                     foreach (int agent in agents)
                     {
                         var path = new NavMeshPath();
                         var filter = new NavMeshQueryFilter { agentTypeID = agent, areaMask = NavMesh.AllAreas };
-                        if (!NavMesh.CalculatePath(probes[0], probes[1], filter, path) || path.status != NavMeshPathStatus.PathComplete)
+                        bool connected = NavMesh.CalculatePath(probes[0], probes[1], filter, path) && path.status == NavMeshPathStatus.PathComplete;
+                        if (seamReach && level)
                         {
-                            if (Vector3.Distance(probes[0], probes[1]) > 2.5f)
+                            int laid = DoorwaySeams(probes[0], probes[1], agent, result);
+                            Core.Log.Msg($"state nav: '{id}' doorway {probes[0]} -> {probes[1]} got {laid} of 3 seams for agent '{NpcNavigation.AgentName(agent)}' ({agent}); " +
+                                         $"the bake's own path across it {(connected ? "exists" : "is missing")}");
+                        }
+                        else if (!connected)
+                        {
+                            if (!seamReach)
                                 throw new InvalidOperationException($"state '{id}' doorway probes are over 2.5 m apart; no safe seam");
                             result.Links.Add(Source.NavLinks.AddOwned(probes[0], probes[1], 0.7f, new[] { agent }));
                         }
@@ -485,6 +499,35 @@ namespace MapExpansions.Navigation
                 throw;
             }
         }
+
+        /// <summary>
+        /// Lays the doorway seam between the two probes and one seam on each side of it, half a metre across. A side seam is
+        /// left out where a wall stands on its line or one of its ends has no floor, so the outer ones only exist where the
+        /// doorway is wide enough.
+        /// </summary>
+        private static int DoorwaySeams(Vector3 inner, Vector3 outer, int agent, StateBake result)
+        {
+            NavMeshQueryFilter Filter() => new NavMeshQueryFilter { agentTypeID = agent, areaMask = NavMesh.AllAreas };
+            bool Floor(Vector3 p) => NavMesh.SamplePosition(p, out NavMeshHit hit, 0.3f, Filter()) && Mathf.Abs(hit.position.y - p.y) <= 0.3f;
+            var along = outer - inner;
+            along.y = 0f;
+            var across = along.sqrMagnitude > 0.0001f ? Vector3.Cross(Vector3.up, along.normalized) : Vector3.zero;
+            int laid = 0;
+            foreach (float offset in DoorwaySeamOffsets)
+            {
+                var a = inner + across * offset;
+                var b = outer + across * offset;
+                if (offset != 0f && (across == Vector3.zero || !Floor(a) || !Floor(b) ||
+                    Physics.Linecast(a + Vector3.up * 0.4f, b + Vector3.up * 0.4f, Mask, QueryTriggerInteraction.Ignore) ||
+                    Physics.Linecast(a + Vector3.up * 1.2f, b + Vector3.up * 1.2f, Mask, QueryTriggerInteraction.Ignore)))
+                    continue;
+                result.Links.Add(Source.NavLinks.AddOwned(a, b, 0.7f, new[] { agent }));
+                laid++;
+            }
+            return laid;
+        }
+
+        private static readonly float[] DoorwaySeamOffsets = { 0f, -0.5f, 0.5f };
 
         private static readonly int Mask = LayerMask.GetMask("Default", "Terrain");
         private const string InteriorArea = "PropertyInterior";
