@@ -383,6 +383,7 @@ namespace MapExpansions.World
                 if (surfaces != null && !reserve) SwitchedLamps.Follow($"'{b.Id}' {owner} '{d.Id}'", b.Id, owner, go, d.LightSwitch, surfaces);
                 if (!d.VisualOnly) LocalSwitches(b, d, owner, go);
                 if (!d.VisualOnly) Draggables(b, d, owner, keyScope, go);
+                if (!d.VisualOnly) DropSurfaces(b, d, owner, go);
             }
             catch { Object.DestroyImmediate(go); throw; }
             go.transform.SetPositionAndRotation(pose.GetColumn(3), pose.rotation);
@@ -775,6 +776,25 @@ namespace MapExpansions.World
                 drags[i].BakedGUID = guid.ToString();
                 Core.Log.Msg($"copies: '{b.Id}' {owner} '{d.Id}': draggable '{drags[i].name}' gets GUID {guid}");
             }
+        }
+
+        /// <summary>
+        /// A copied wall or collider block keeps the building surfaces of the original, with the original's baked GUID. The
+        /// copy's Awake registers that GUID again and takes it over, so items mounted on the original wall would load onto
+        /// the copy, and the copy has no parent property to place on. The copy drops these surfaces before it wakes; an
+        /// expansion declares the walls it wants to be placeable as PropertySurfaceDefinitions.
+        /// </summary>
+        private static void DropSurfaces(BuiltExpansion b, CopyDefinition d, string owner, GameObject go)
+        {
+            var surfaces = go.GetComponentsInChildren<Il2CppScheduleOne.Building.Surface>(true);
+            if (surfaces.Length == 0) return;
+            var names = new List<string>();
+            foreach (var surface in surfaces)
+            {
+                names.Add(surface.name);
+                Object.DestroyImmediate(surface);
+            }
+            Core.Log.Msg($"copies: '{b.Id}' {owner} '{d.Id}': drops {surfaces.Length} copied building surfaces ({string.Join(", ", names)}); declare a PropertySurfaceDefinition to place on the copy");
         }
 
         /// <summary>
@@ -1172,6 +1192,11 @@ namespace MapExpansions.World
                     go.name = p.Template.name;
                     go.transform.localScale = p.Scale;
                     go.SetActive(true);
+                    // A copied wall switch takes its kept state before the spawn: OnSpawnServer sends the state it has
+                    // then to every peer, the host's own client included, and would switch back a state set afterwards.
+                    var keptSwitch = go.GetComponentInChildren<ModularSwitch>(true);
+                    if (keptSwitch != null)
+                        CopySwitchStates.BeforeSpawn(p.Key, p.Expansion, p.CopyId, keptSwitch);
                     var nob = go.GetComponent<NetworkObject>();
                     InstanceFinder.ServerManager.Spawn(nob, null, default(Scene));
                     SpawnablePrefabs.RebuildObservers(nob);

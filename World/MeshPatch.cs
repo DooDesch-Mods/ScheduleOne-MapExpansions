@@ -241,7 +241,7 @@ namespace MapExpansions.World
                                  $"'{made.name}' is drawn at every distance");
                 return 0;
             }
-            group.SetLODs(lods);
+            LodGroups.Set(group, lods);
             var ptr = made.Pointer;
             int found = 0;
             foreach (var lod in group.GetLODs())
@@ -268,7 +268,7 @@ namespace MapExpansions.World
                     level.renderers = new Il2CppReferenceArray<Renderer>(kept.ToArray());
                     now[i] = level;
                 }
-                group.SetLODs(now);
+                LodGroups.Set(group, now);
             });
             return joinedLevels;
         }

@@ -142,6 +142,15 @@ namespace MapExpansions.World
                 {
                     detector.vehicles = new Il2CppSystem.Collections.Generic.List<Il2CppScheduleOne.Vehicles.LandVehicle>();
                     detector.closestVehicle = null;
+                    // The detector switches its triggers off while no vehicle is within 20 m and keeps that state in a
+                    // field the copy does not inherit: the copy starts believing its triggers are on. A template far
+                    // from any car hands over switched-off triggers, and with a car near the copy they would never come
+                    // back on, so a vehicle standing in the bay would not block it.
+                    int off = 0;
+                    foreach (var trigger in detector.GetComponentsInChildren<Collider>(true))
+                        if (!trigger.enabled) { trigger.enabled = true; off++; }
+                    if (off > 0)
+                        Core.Log.Msg($"property dock: '{expansion}/{extension}/{def.Id}' switched {off} vehicle trigger(s) of the template back on");
                 }
                 parking.ParkingSpots = new Il2CppSystem.Collections.Generic.List<ParkingSpot>();
                 var spots = copy.GetComponentsInChildren<ParkingSpot>(true);

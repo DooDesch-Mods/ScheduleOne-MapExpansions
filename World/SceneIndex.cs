@@ -134,7 +134,10 @@ namespace MapExpansions.World
                 if (rule.Area.size == Vector3.zero) return true;
                 var r = t.GetComponent<Renderer>();
                 var c = t.GetComponent<Collider>();
-                if ((r != null && r.bounds.Intersects(worldArea)) || (c != null && c.bounds.Intersects(worldArea))) return true;
+                // A switched-off renderer is not seen, so it says nothing about where the object is. The game's collider
+                // cubes keep one with the mesh scale of the whole building and the collider as a box offset in it: the
+                // motel room's front wall boxes matched a rule meant for its back wall through these bounds.
+                if ((r != null && r.enabled && r.bounds.Intersects(worldArea)) || (c != null && c.bounds.Intersects(worldArea))) return true;
                 // A lamp has no bounds of its own; it belongs to the area it shines from.
                 if (r == null && c == null && t.GetComponent<Light>() != null && worldArea.Contains(t.position)) return true;
             }

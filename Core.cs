@@ -50,6 +50,7 @@ namespace MapExpansions
             World.MainCopies.Tick();
             World.SwitchedLamps.Tick();
             World.Shops.Tick();
+            World.StatePaint.Tick();
         }
 
         public override void OnFixedUpdate()
