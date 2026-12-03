@@ -28,6 +28,11 @@ namespace MapExpansions.World
             internal Renderer Original;
             internal bool OriginalEnabled;
             internal readonly List<Layer> Layers = new();
+            /// <summary>
+            /// Expansions whose layer was taken out under another layer, by the index it had: every layer from that index up
+            /// was carved from it and still shows its opening.
+            /// </summary>
+            internal readonly Dictionary<string, int> LeftOpen = new();
         }
 
         private sealed class Layer
@@ -85,7 +90,7 @@ namespace MapExpansions.World
             var part = index.Of(WorldSide.Main, b);
             if (part == null) throw new InvalidOperationException("state cut has no main-world index");
             var lease = new Lease { Owner = b };
-            int ownedBefore = b.Owned.Count, changed = 0, hidden = 0;
+            int ownedBefore = b.Owned.Count, changed = 0, hidden = 0, reopened = 0;
             // A renderer is cut once per state, so further areas of the same rule go into the same pass.
             var areas = new List<Bounds> { rule.Area };
             areas.AddRange(rule.Openings.Where(o => o.size != Vector3.zero));
@@ -128,6 +133,13 @@ namespace MapExpansions.World
                         replacement.gameObject.SetActive(false);
                         Object.Destroy(replacement.gameObject);
                         if (outcome == MeshCarver.Outcome.Failed) throw new InvalidOperationException($"state cut renderer '{r.name}' failed; see carver cause above");
+                        // This expansion's earlier cut still shows in the layers above where its own layer was: the area is
+                        // open already, so the cut holds without a layer of its own.
+                        if (chain != null && chain.LeftOpen.ContainsKey(b.Id))
+                        {
+                            reopened++;
+                            Core.Log.Msg($"state cut: '{b.Id}' '{r.name}' is still open from its earlier cut under '{chain.Layers[^1].Lease.Owner.Id}'s cut; no new layer");
+                        }
                         continue;
                     }
                     // The copy and its patch stand in for the original, so they are drawn only at the original's LOD
@@ -181,7 +193,7 @@ namespace MapExpansions.World
                     }
                     else throw new InvalidOperationException($"state cut collider '{c.name}' is neither box nor mesh");
                 }
-                if (changed == 0) throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area");
+                if (changed == 0 && reopened == 0) throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area");
                 lease.Assets.AddRange(b.Owned.Skip(ownedBefore));
                 foreach (var (source, _, _, _) in lease.Colliders) offColliders.Add(source.Pointer);
                 Physics.SyncTransforms();
@@ -277,8 +289,17 @@ namespace MapExpansions.World
             }
             if (layer.Replacement != null) { layer.Replacement.gameObject.SetActive(false); Object.Destroy(layer.Replacement.gameObject); }
             chain.Layers.RemoveAt(i);
+            // Openings left in the layers above a removed one stay where they are; an opening whose layers are all gone is
+            // closed.
+            foreach (var id in chain.LeftOpen.Keys.ToList())
+            {
+                int from = chain.LeftOpen[id] > i ? chain.LeftOpen[id] - 1 : chain.LeftOpen[id];
+                if (from >= chain.Layers.Count) chain.LeftOpen.Remove(id);
+                else chain.LeftOpen[id] = from;
+            }
             if (i < chain.Layers.Count)
             {
+                chain.LeftOpen[lease.Owner.Id] = i;
                 Core.Log.Warning($"state cut: '{lease.Owner.Id}' undoes its cut of '{chain.Original?.name}' under '{chain.Layers[^1].Lease.Owner.Id}'s cut; " +
                                  "the opening stays until that state changes");
                 return;
