@@ -20,40 +20,151 @@ namespace MapExpansions.World
         }
 
         /// <summary>
-        /// Bounds of every renderer and collider of one part, read once while a state applies its rules. A rule with an
-        /// area only selects objects whose own bounds touch it, so it can skip the name walk for all the others.
+        /// Where each renderer, collider and light of one part stood when it was first read, as plain boxes. A rule with
+        /// an area asks only the objects whose box then lay within <see cref="Margin"/> of the area for their live bounds,
+        /// so a state change does not read the bounds of the whole map again. An object without bounds then (inactive) is
+        /// always asked. An object that moved further than the margin since then is not found by its new place.
         /// </summary>
         public sealed class AreaSnapshot
         {
+            private const float Margin = 2f;
+
+            private struct Box
+            {
+                public float MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
+                public bool Known;
+
+                public static Box Of(Bounds b)
+                {
+                    Vector3 c = b.center, e = b.extents;
+                    return new Box
+                    {
+                        MinX = c.x - e.x, MinY = c.y - e.y, MinZ = c.z - e.z,
+                        MaxX = c.x + e.x, MaxY = c.y + e.y, MaxZ = c.z + e.z,
+                        Known = e.x != 0f || e.y != 0f || e.z != 0f
+                    };
+                }
+
+                public static Box At(Vector3 p) => new Box { MinX = p.x, MinY = p.y, MinZ = p.z, MaxX = p.x, MaxY = p.y, MaxZ = p.z, Known = true };
+
+                /// <summary>Whether a box read then may touch the area now: unknown boxes always may.</summary>
+                public bool MayTouch(in Box area) =>
+                    !Known || (MinX <= area.MaxX + Margin && MaxX >= area.MinX - Margin &&
+                               MinY <= area.MaxY + Margin && MaxY >= area.MinY - Margin &&
+                               MinZ <= area.MaxZ + Margin && MaxZ >= area.MinZ - Margin);
+            }
+
             private readonly Part _part;
-            private readonly List<(Renderer Item, IntPtr Owner, Bounds Bounds)> _renderers = new();
-            private readonly List<(Collider Item, IntPtr Owner, Bounds Bounds)> _colliders = new();
-            private readonly List<(Light Item, IntPtr Owner, Vector3 Position)> _lights = new();
+            private readonly List<(Renderer Item, IntPtr Owner, Box Box)> _renderers = new();
+            private readonly List<(Collider Item, IntPtr Owner, Box Box)> _colliders = new();
+            private readonly List<(Light Item, IntPtr Owner, Box Box)> _lights = new();
+            private readonly Dictionary<IntPtr, List<int>> _rendererOwners = new();
+            private readonly Dictionary<IntPtr, List<int>> _colliderOwners = new();
+            private int _unknown;
 
             public AreaSnapshot(Part part)
             {
                 _part = part;
-                foreach (var r in part.Renderers) if (r != null) _renderers.Add((r, r.transform.Pointer, r.bounds));
-                foreach (var c in part.Colliders) if (c != null) _colliders.Add((c, c.transform.Pointer, ColliderBounds(c)));
-                foreach (var l in part.Lights) if (l != null) _lights.Add((l, l.transform.Pointer, l.transform.position));
+                foreach (var r in part.Renderers)
+                {
+                    if (r == null) continue;
+                    var entry = (r, r.transform.Pointer, Box.Of(r.bounds));
+                    if (!entry.Item3.Known) _unknown++;
+                    Group(_rendererOwners, entry.Pointer, _renderers.Count);
+                    _renderers.Add(entry);
+                }
+                foreach (var c in part.Colliders)
+                {
+                    if (c == null) continue;
+                    var entry = (c, c.transform.Pointer, Box.Of(ColliderBounds(c)));
+                    if (!entry.Item3.Known) _unknown++;
+                    Group(_colliderOwners, entry.Pointer, _colliders.Count);
+                    _colliders.Add(entry);
+                }
+                foreach (var l in part.Lights) if (l != null) _lights.Add((l, l.transform.Pointer, Box.At(l.transform.position)));
             }
+
+            private static void Group(Dictionary<IntPtr, List<int>> owners, IntPtr owner, int at)
+            {
+                if (!owners.TryGetValue(owner, out var list)) owners[owner] = list = new List<int>(1);
+                list.Add(at);
+            }
+
+            public int Count => _renderers.Count + _colliders.Count;
+
+            public string Describe() => $"{_renderers.Count} renderers, {_colliders.Count} colliders, {_lights.Count} lights, {_unknown} without bounds";
 
             /// <summary>The part's objects a rule with this area can select; terrains are few and stay in.</summary>
             public Part Near(Bounds area)
             {
+                var box = Box.Of(area);
                 var owners = new HashSet<IntPtr>();
-                foreach (var (_, owner, bounds) in _renderers) if (bounds.Intersects(area)) owners.Add(owner);
-                foreach (var (_, owner, bounds) in _colliders) if (bounds.Intersects(area)) owners.Add(owner);
+                foreach (var (item, owner, cached) in _renderers)
+                    if (cached.MayTouch(box) && item != null && item.bounds.Intersects(area)) owners.Add(owner);
+                foreach (var (item, owner, cached) in _colliders)
+                    if (cached.MayTouch(box) && item != null && ColliderBounds(item).Intersects(area)) owners.Add(owner);
                 var near = new Part();
-                foreach (var (item, owner, _) in _renderers) if (owners.Contains(owner)) near.Renderers.Add(item);
-                foreach (var (item, owner, _) in _colliders) if (owners.Contains(owner)) near.Colliders.Add(item);
-                foreach (var (item, owner, position) in _lights) if (owners.Contains(owner) || area.Contains(position)) near.Lights.Add(item);
+                foreach (int i in Indices(_rendererOwners, owners)) if (_renderers[i].Item != null) near.Renderers.Add(_renderers[i].Item);
+                foreach (int i in Indices(_colliderOwners, owners)) if (_colliders[i].Item != null) near.Colliders.Add(_colliders[i].Item);
+                foreach (var (item, owner, cached) in _lights)
+                    if (item != null && (owners.Contains(owner) || (cached.MayTouch(box) && area.Contains(item.transform.position)))) near.Lights.Add(item);
                 near.Terrains.AddRange(_part.Terrains);
                 return near;
+            }
+
+            // The objects of these owners, in index order.
+            private static List<int> Indices(Dictionary<IntPtr, List<int>> byOwner, HashSet<IntPtr> owners)
+            {
+                var indices = new List<int>();
+                foreach (var owner in owners)
+                    if (byOwner.TryGetValue(owner, out var list)) indices.AddRange(list);
+                indices.Sort();
+                return indices;
+            }
+
+            /// <summary>
+            /// The renderers and colliders a state cut with these areas can change: those whose own bounds touch one of
+            /// the areas. An object without bounds (inactive, so Unity reports none) stays in, because the cut tests its
+            /// mesh against the areas itself. An object outside every area would come back untouched from the carver.
+            /// </summary>
+            public Part CutCandidates(IReadOnlyList<Bounds> areas)
+            {
+                var boxes = areas.Select(Box.Of).ToArray();
+                var near = new Part();
+                foreach (var (item, _, cached) in _renderers)
+                    if (MayTouchAny(cached, boxes) && item != null && Touches(item.bounds, areas)) near.Renderers.Add(item);
+                foreach (var (item, _, cached) in _colliders)
+                    if (MayTouchAny(cached, boxes) && item != null && Touches(ColliderBounds(item), areas)) near.Colliders.Add(item);
+                return near;
+            }
+
+            private static bool MayTouchAny(in Box cached, Box[] areas)
+            {
+                foreach (var area in areas) if (cached.MayTouch(area)) return true;
+                return false;
+            }
+
+            private static bool Touches(Bounds bounds, IReadOnlyList<Bounds> areas)
+            {
+                if (bounds.size == Vector3.zero) return true;
+                bounds.Expand(0.02f);
+                foreach (var area in areas) if (bounds.Intersects(area)) return true;
+                return false;
             }
         }
 
         public readonly Part Main = new();
+        private AreaSnapshot _mainSnapshot;
+
+        /// <summary>The main world's boxes for rules with an area, read on the first state change after the build.</summary>
+        public AreaSnapshot MainSnapshot()
+        {
+            if (_mainSnapshot != null) return _mainSnapshot;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            _mainSnapshot = new AreaSnapshot(Main);
+            Core.Log.Msg($"scene index: main-world boxes read for {_mainSnapshot.Describe()} in {clock.ElapsedMilliseconds} ms");
+            return _mainSnapshot;
+        }
         private readonly Dictionary<string, Part> _expansions = new(StringComparer.Ordinal);
 
         /// <summary>How many renderers use each mesh, across every loaded scene and the capture cache.</summary>

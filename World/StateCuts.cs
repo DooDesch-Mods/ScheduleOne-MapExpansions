@@ -84,25 +84,35 @@ namespace MapExpansions.World
         }
 
         /// <param name="offColliders">Gets the source colliders the cut switched off; the caller takes them out of their groups once per transition.</param>
-        internal static Lease Apply(BuiltExpansion b, SceneIndex index, ObjectRule rule, HashSet<IntPtr> offColliders)
+        /// <param name="mainNearby">The main world's cached boxes. Without them the cut tests every indexed part, which takes
+        /// about a second per rule on the full map.</param>
+        internal static Lease Apply(BuiltExpansion b, SceneIndex index, ObjectRule rule, HashSet<IntPtr> offColliders, SceneIndex.AreaSnapshot mainNearby = null)
         {
             if (index == null || rule.Area.size == Vector3.zero) throw new InvalidOperationException("state cut needs a scene index and area");
-            var part = index.Of(WorldSide.Main, b);
-            if (part == null) throw new InvalidOperationException("state cut has no main-world index");
+            var full = index.Of(WorldSide.Main, b);
+            if (full == null) throw new InvalidOperationException("state cut has no main-world index");
             var lease = new Lease { Owner = b };
             int ownedBefore = b.Owned.Count, changed = 0, hidden = 0, reopened = 0;
             // A renderer is cut once per state, so further areas of the same rule go into the same pass.
             var areas = new List<Bounds> { rule.Area };
             areas.AddRange(rule.Openings.Where(o => o.size != Vector3.zero));
+            var part = mainNearby != null ? mainNearby.CutCandidates(areas) : full;
+            int indexed = mainNearby?.Count ?? full.Renderers.Count + full.Colliders.Count;
             var boxes = areas.Select(a => new OrientedBox(a.center, Quaternion.identity, a.extents)).ToArray();
             // Visibility and runtime bounds are not scene geometry readiness. The independent cut tests the actual
             // selected mesh or local collider shape against the area, including inactive client scene objects.
             var selector = rule.Clone();
             selector.Area = default;
+            // Where a cut's time goes, for the log line: the scan over the index, the copy of each mesh, its carving, its
+            // LOD join and the colliders.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long copyMs = 0, carveMs = 0, lodMs = 0, collidersMs = 0;
+            int scanned = 0;
             try
             {
                 foreach (var r in rule.Effect == ObjectEffect.Cut ? part.Renderers : Enumerable.Empty<Renderer>())
                 {
+                    scanned++;
                     if (r == null || !SceneIndex.MatchesSelfOrAncestor(r.transform, selector, default)) continue;
                     var mr = r.TryCast<MeshRenderer>();
                     // A renderer another cut already replaced is cut again from the replacement on top, so both openings show.
@@ -117,6 +127,7 @@ namespace MapExpansions.World
                     else if (chain.Layers.Any(l => l.Lease == lease))
                         throw new InvalidOperationException($"state cut '{rule.Key}' reaches '{MeshCarver.Path(r.transform)}' twice");
                     var source = chain == null ? mr! : chain.Layers[^1].Replacement;
+                    long at = clock.ElapsedMilliseconds;
                     var mesh = b.Own(MeshCarver.BuildForward(source, $"MapExpansions.{b.Id}.{r.name}.StateCut"));
                     if (mesh == null) throw new InvalidOperationException($"state cut renderer '{r.name}' has no selected mesh");
                     var replacement = IndependentCopies.Renderer(source, b.Root.transform, mesh, "MapExpansions state cut " + r.name);
@@ -126,8 +137,11 @@ namespace MapExpansions.World
                     var layer = new Layer { Lease = lease, Replacement = replacement };
                     MeshCarver.Outcome outcome;
                     int triangles;
+                    copyMs += clock.ElapsedMilliseconds - at;
+                    at = clock.ElapsedMilliseconds;
                     try { outcome = MeshCarver.CarveRenderer(replacement, boxes, index, b, out triangles, replacement.transform); }
                     catch { Object.Destroy(replacement.gameObject); throw; }
+                    carveMs += clock.ElapsedMilliseconds - at;
                     if (outcome != MeshCarver.Outcome.Carved)
                     {
                         replacement.gameObject.SetActive(false);
@@ -145,9 +159,11 @@ namespace MapExpansions.World
                     // The copy and its patch stand in for the original, so they are drawn only at the original's LOD
                     // distances; a far-distance proxy box would otherwise cover the building from close up.
                     var original = mr ?? source;
+                    long lodAt = clock.ElapsedMilliseconds;
                     int levels = MeshPatch.JoinLod(original, replacement, b, layer.Undo);
                     foreach (var piece in replacement.GetComponentsInChildren<MeshRenderer>(true))
                         if (piece.Pointer != replacement.Pointer) MeshPatch.JoinLod(original, piece, b, layer.Undo);
+                    lodMs += clock.ElapsedMilliseconds - lodAt;
                     if (chain == null) Chains[r.Pointer] = chain = new Chain { Original = r, OriginalEnabled = r.enabled };
                     source.enabled = false;
                     chain.Layers.Add(layer);
@@ -157,8 +173,10 @@ namespace MapExpansions.World
                                  (chain.Layers.Count > 1 ? $", layer {chain.Layers.Count} over '{chain.Layers[^2].Lease.Owner.Id}'s cut" : "") +
                                  (levels > 0 ? $", drawn in {levels} LOD levels of its group" : ", no LOD group"));
                 }
+                long renderersMs = clock.ElapsedMilliseconds;
                 foreach (var c in part.Colliders)
                 {
+                    scanned++;
                     if (c == null || c.isTrigger || !SceneIndex.MatchesSelfOrAncestor(c.transform, selector, default)) continue;
                     if (CollidersInUse.Contains(c.Pointer)) throw new InvalidOperationException($"another active state already cuts collider '{MeshCarver.Path(c.transform)}'");
                     if (c.TryCast<BoxCollider>() is BoxCollider box)
@@ -193,11 +211,16 @@ namespace MapExpansions.World
                     }
                     else throw new InvalidOperationException($"state cut collider '{c.name}' is neither box nor mesh");
                 }
+                collidersMs = clock.ElapsedMilliseconds - renderersMs;
                 if (changed == 0 && reopened == 0) throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area");
                 lease.Assets.AddRange(b.Owned.Skip(ownedBefore));
                 foreach (var (source, _, _, _) in lease.Colliders) offColliders.Add(source.Pointer);
+                long syncAt = clock.ElapsedMilliseconds;
                 Physics.SyncTransforms();
-                Core.Log.Msg($"state cut: '{b.Id}' '{rule.Key}' applied {changed} geometry changes from selected source data; visibility-independent replacements active, {hidden} switched-off renderers stay off");
+                long syncMs = clock.ElapsedMilliseconds - syncAt;
+                long scanMs = renderersMs - copyMs - carveMs - lodMs;
+                Core.Log.Msg($"state cut: '{b.Id}' '{rule.Key}' applied {changed} geometry changes from selected source data; visibility-independent replacements active, {hidden} switched-off renderers stay off " +
+                             $"({clock.ElapsedMilliseconds} ms: scan of {scanned} of {indexed} parts {scanMs},copy {copyMs}, carve {carveMs}, lod {lodMs}, colliders {collidersMs}, sync {syncMs})");
                 return lease;
             }
             catch (Exception original)

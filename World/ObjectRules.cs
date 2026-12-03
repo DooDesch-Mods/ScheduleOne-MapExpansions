@@ -455,6 +455,28 @@ namespace MapExpansions.World
         internal static (int rules, int held) Counts(string expansionId) =>
             (Records.Count(r => r.ExpansionId == expansionId), Holds.Count);
 
+        /// <summary>The components a hiding rule counts as holding off, with their keys; empty when it is not applied.</summary>
+        internal static List<(IntPtr Key, Component Target)> Held(string expansionId, ObjectRule rule)
+        {
+            var held = new List<(IntPtr, Component)>();
+            var rec = Records.FirstOrDefault(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, rule));
+            if (rec == null) return held;
+            foreach (var key in rec.Keys) held.Add((key, Holds.TryGetValue(key, out var h) && h.Target != null ? h.Target.TryCast<Component>() : null));
+            return held;
+        }
+
+        /// <summary>
+        /// Hands an applied hiding rule's holds to an equal rule of the next world state, so the objects stay off without
+        /// being switched on and off again. False when <paramref name="from"/> is not applied.
+        /// </summary>
+        internal static bool Rekey(string expansionId, ObjectRule from, ObjectRule to)
+        {
+            var rec = Records.FirstOrDefault(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, from));
+            if (rec == null) return false;
+            rec.Rule = to;
+            return true;
+        }
+
         internal static int AppliedTargets(string expansionId, ObjectRule rule) =>
             Records.Where(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, rule)).Sum(r => r.Keys.Count) +
             Hollows.Where(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, rule)).Sum(r => r.Boxes.Count + r.Shells.Count);

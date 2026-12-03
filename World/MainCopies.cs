@@ -1112,6 +1112,21 @@ namespace MapExpansions.World
             return null;
         }
 
+        /// <summary>The main-world objects these copies take as template or frame, as far as the lookup finds them.</summary>
+        internal static List<Transform> MainSources(IEnumerable<CopyDefinition> defs, MainLookup lookup)
+        {
+            var sources = new List<Transform>();
+            foreach (var d in defs)
+            {
+                if (d.TemplateSide != WorldSide.Main || string.IsNullOrEmpty(d.Template)) continue;
+                var src = Resolve(lookup.Found, d.Template);
+                if (src != null) sources.Add(src);
+                var frame = string.IsNullOrEmpty(d.Frame) ? null : Resolve(lookup.Found, d.Frame);
+                if (frame != null) sources.Add(frame);
+            }
+            return sources;
+        }
+
         private static Transform Resolve(Dictionary<string, Transform> found, string path)
         {
             if (!found.TryGetValue(FirstSegment(path), out var t) || t == null) return null;
