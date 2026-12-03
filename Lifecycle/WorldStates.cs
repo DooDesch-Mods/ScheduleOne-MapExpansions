@@ -777,6 +777,7 @@ namespace MapExpansions.Lifecycle
                 foreach (var property in item.Properties) property.ReleaseGuids();
             }
             Active.Clear();
+            SkippedParts.Reset();
             UnplacedDormantLogged.Clear();
             StateCuts.Reset();
             StateDetails.Reset();

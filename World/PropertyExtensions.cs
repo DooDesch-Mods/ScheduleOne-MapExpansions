@@ -3,6 +3,7 @@ using Il2CppInterop.Runtime;
 using Il2CppScheduleOne.Building;
 using Il2CppScheduleOne.EntityFramework;
 using Il2CppScheduleOne.Tiles;
+using MapExpansions.Lifecycle;
 using UnityEngine;
 using Grid = Il2CppScheduleOne.Tiles.Grid;
 using Property = Il2CppScheduleOne.Property.Property;
@@ -13,6 +14,7 @@ namespace MapExpansions.World
     internal sealed class PropertyExtensionLease : IDisposable
     {
         internal Property Property;
+        internal string ExpansionId;
         internal string ExtensionId;
         /// <summary>The definition this lease was built from, see <see cref="Lifecycle.WorldStateSignatures"/>.</summary>
         internal string Signature;
@@ -130,6 +132,8 @@ namespace MapExpansions.World
             foreach (var box in Boxes)
                 if (box != null) { box.gameObject.SetActive(false); Object.Destroy(box.gameObject); }
             Boxes.Clear();
+            int skipped = SkippedParts.Clear(ExpansionId, ExtensionId);
+            if (skipped > 0) Core.Log.Msg($"property extension: '{ExpansionId}/{ExtensionId}' removed; {skipped} skipped part(s) forgotten");
         }
 
         /// <summary>Deregisters the lease's GUIDs when the scene is gone and its objects cannot be removed one by one.</summary>
@@ -284,6 +288,26 @@ namespace MapExpansions.World
                          $"with {lease.Tiles.Count} tiles, GUID {guid}");
         }
 
+        // A dock whose permanent slot another dock already holds costs only that dock: the rooms, bounds and workers of
+        // the extension stand without it, and the skipped part names the cause for the mod that asked for the state.
+        // Every other dock failure (template, placement, GUIDs, a missing earlier dock) fails the state as before.
+        private static void ApplyDock(string expansion, PropertyExtensionDefinition def, Property prop, PropertyDockDefinition dock, PropertyExtensionLease lease)
+        {
+            int count = prop.LoadingDocks?.Length ?? 0;
+            DockIndexPolicy.BuildUnlessTaken(count, dock.Index,
+                () => lease.Docks.Add(PropertyDocks.Apply(expansion, def.Id, prop, dock)),
+                () =>
+                {
+                    var (where, holder) = DockSlotHolder.Describe(prop, dock.Index);
+                    string reason = $"dock '{dock.Id}' needs slot {dock.Index} of '{def.PropertyCode}', which another dock already holds " +
+                                    $"({count} dock(s) on the property); {where}" +
+                                    (holder.Length > 0 ? $", which matches {holder}" : ", which matches no loaded mod by name");
+                    SkippedParts.Record(new SkippedPart(expansion, def.Id, "dock", dock.Id, def.PropertyCode, reason, holder));
+                    Core.Log.Warning($"property extension: '{expansion}/{def.Id}' stands without its loading dock: {reason}. " +
+                                     "Report this to the author of the mod that added the other dock.");
+                });
+        }
+
         internal static PropertyExtensionLease Apply(string expansion, PropertyExtensionDefinition def)
         {
             Property prop = null;
@@ -311,6 +335,7 @@ namespace MapExpansions.World
             var lease = new PropertyExtensionLease
             {
                 Property = prop,
+                ExpansionId = expansion,
                 ExtensionId = def.Id,
                 Signature = Lifecycle.WorldStateSignatures.Of(def),
                 CarrierCopies = Lifecycle.WorldStateSignatures.Carriers(def),
@@ -365,7 +390,7 @@ namespace MapExpansions.World
                 }
                 foreach (var fixture in def.Fixtures) PropertyFixtures.Register(expansion, def, fixture, prop, grid, lease.Fixtures);
                 foreach (var surface in def.Surfaces) AddSurface(expansion, def.Id, prop, surface, lease);
-                foreach (var dock in def.Docks) lease.Docks.Add(PropertyDocks.Apply(expansion, def.Id, prop, dock));
+                foreach (var dock in def.Docks) ApplyDock(expansion, def, prop, dock, lease);
                 var boxes = prop.propertyBoundsColliders?.Where(x => x != null).ToList() ?? new List<BoxCollider>();
                 boxes.AddRange(lease.Boxes);
                 prop.propertyBoundsColliders = new Il2CppReferenceArray<BoxCollider>(boxes.ToArray());

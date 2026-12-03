@@ -4,12 +4,12 @@
 
 📖 **API documentation:** [docs.doodesch.de/mods/mapexpansions/api/](https://docs.doodesch.de/mods/mapexpansions/api/)
 
-![Version](https://img.shields.io/badge/version-1.5.1-blue)
+![Version](https://img.shields.io/badge/version-1.6.1-blue)
 ![Game](https://img.shields.io/badge/game-Schedule%20I-purple)
 ![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.3+-green)
 [![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de) [![Polyfill](https://polyfill.doomods.com/badge/mapexpansions.svg)](https://polyfill.doomods.com/mod/mapexpansions)
 
-[![MLVScan MapExpansions.dll](https://mlvscan.com/attestations/att_e3Jge6ywpGvq04Ctw7DKgwjE/badge.svg)](https://mlvscan.com/attestations/att_e3Jge6ywpGvq04Ctw7DKgwjE)
+[![MLVScan MapExpansions.dll](https://mlvscan.com/attestations/att_a5jpmY9JxcchcQCoqgfK6Y0i/badge.svg)](https://mlvscan.com/attestations/att_a5jpmY9JxcchcQCoqgfK6Y0i)
 
 ![MapExpansions](https://raw.githubusercontent.com/DooDesch-Mods/ScheduleOne-MapExpansions/main/docs/img/header.jpg)
 
