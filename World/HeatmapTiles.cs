@@ -45,17 +45,24 @@ namespace MapExpansions.World
                     Relayout(property, $"grid '{grid.name}' came after the heatmap was laid out");
                     return;
                 }
-                int written = 0;
+                int written = 0, outside = 0;
+                int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
                 foreach (var (x, y) in tiles)
                 {
+                    // The mask and the region's quad cover tiles 0 to TextureSize - 1 on both axes of a grid.
                     if (x < 0 || y < 0 || x >= TextureSize || y >= TextureSize)
                     {
-                        Core.Log.Warning($"property extension: tile {x},{y} lies outside the heatmap of '{property.PropertyCode}' and stays uncoloured");
+                        outside++;
+                        minX = Mathf.Min(minX, x); minY = Mathf.Min(minY, y);
+                        maxX = Mathf.Max(maxX, x); maxY = Mathf.Max(maxY, y);
                         continue;
                     }
                     data.MaskData[x + TextureSize * (y + TextureSize * region)] = present ? 1 : 0;
                     written++;
                 }
+                // An extension's tiles outside the mask come as a block, so they are reported as one line per call.
+                if (outside > 0)
+                    Core.Log.Warning($"property extension: {outside} tiles of grid '{grid.name}' ({minX},{minY} to {maxX},{maxY}) lie outside the heatmap of '{property.PropertyCode}' (tiles 0 to {TextureSize - 1}) and stay uncoloured");
                 // The first time the view opens it draws from the mask anyway.
                 if (data.InitialDispatched) manager.DispatchHeatmap(property.PropertyCode, grid.TemperatureEmitterInfos);
                 Core.Log.Msg($"property extension: heatmap of '{property.PropertyCode}' {(present ? "gained" : "lost")} {written} tiles, redrawn {data.InitialDispatched}");

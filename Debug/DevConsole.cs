@@ -52,6 +52,8 @@ namespace MapExpansions.Debug
     /// mxviews [on|off]                which world the camera's side draws, or separate the views on and off
     /// mxhide filter [on]              stop (or resume) drawing renderers and terrains whose path contains filter
     /// mxterrain filter [pixelError]   render settings of terrains whose name contains filter, optionally a new pixel error
+    /// mxsplat x z [gpu]               paint layer weights under a point, from the CPU copy or from what the GPU draws
+    /// mxquality [level]               the quality level, or switch to a level by index or name
     /// mxproperty code                 ownership, grids, loading docks, idle points and employees of a property
     /// mxdock squat code [name] | free code | skipped [expansion]  take a property's next dock slot with a copy, free it, or
     ///                                 list the parts extensions had to leave out
@@ -177,7 +179,8 @@ namespace MapExpansions.Debug
                         bool on = parts.Length > 2 && parts[^1] == "on";
                         Hide(string.Join(" ", parts, 1, parts.Length - (on ? 2 : 1)), on);
                         break;
-                    case "mxsplat" when parts.Length > 2: Splat(F(parts[1]), F(parts[2])); break;
+                    case "mxsplat" when parts.Length > 2: Splat(F(parts[1]), F(parts[2]), parts.Length > 3 && parts[3] == "gpu"); break;
+                    case "mxquality": Quality(parts.Length > 1 ? parts[1] : null); break;
                     case "mxterrain" when parts.Length > 1: TerrainInfo(parts[1], parts.Length > 2 ? F(parts[2]) : -1f); break;
                     case "mxwalk" when parts.Length > 2: MelonCoroutines.Start(Walk(F(parts[1]), F(parts[2]))); break;
                     case "mxray" when parts.Length > 6: Ray(V(parts, 1), V(parts, 4)); break;
@@ -1223,7 +1226,9 @@ namespace MapExpansions.Debug
 
         /// <summary>Lists the render settings of terrains whose name contains the filter; a pixel error of 0 or more is set.</summary>
         // The weight of every paint layer of the terrains under a point, to match a painted strip to the ground beside it.
-        private static void Splat(float x, float z)
+        // Without "gpu" the weights come from the texture's CPU copy. With "gpu" they come from the texture the GPU holds,
+        // which under a quality level's texture mipmap limit is a lower mip: that is what the terrain draws.
+        private static void Splat(float x, float z, bool gpu = false)
         {
             int n = 0;
             foreach (var t in Object.FindObjectsOfType<Terrain>(true))
@@ -1239,15 +1244,68 @@ namespace MapExpansions.Debug
                 for (int i = 0; i < td.alphamapTextureCount; i++)
                 {
                     Color c;
-                    try { c = td.GetAlphamapTexture(i).GetPixelBilinear(u, v); }
+                    try
+                    {
+                        var tex = td.GetAlphamapTexture(i);
+                        if (gpu)
+                        {
+                            c = GpuTexel(tex, u, v);
+                            Core.Log.Msg($"[dev] mxsplat gpu '{t.name}' texture {i}: global mipmap limit {QualitySettings.globalTextureMipmapLimit}, " +
+                                         $"ignores limit {tex.ignoreMipmapLimit}, mips {tex.mipmapCount}, size {tex.width}x{tex.height}");
+                        }
+                        else c = tex.GetPixelBilinear(u, v);
+                    }
                     catch (Exception e) { Core.Log.Warning($"[dev] mxsplat '{t.name}': reading splat texture {i} failed: {e.Message}"); continue; }
                     float[] w = { c.r, c.g, c.b, c.a };
                     for (int k = 0; k < 4 && i * 4 + k < layers.Length; k++)
                         weights.Add($"{layers[i * 4 + k]?.name} {w[k]:0.00}");
                 }
-                Core.Log.Msg($"[dev] mxsplat ({x:0.0}, {z:0.0}) on '{t.name}': {string.Join(", ", weights)}");
+                Core.Log.Msg($"[dev] mxsplat{(gpu ? " gpu" : "")} ({x:0.0}, {z:0.0}) on '{t.name}': {string.Join(", ", weights)}");
             }
             if (n == 0) Core.Log.Warning($"[dev] mxsplat: no terrain under ({x:0.0}, {z:0.0})");
+        }
+
+        private static void Quality(string level)
+        {
+            var raw = QualitySettings.names;
+            var names = new string[raw.Length];
+            for (int k = 0; k < raw.Length; k++) names[k] = raw[k];
+            if (level != null)
+            {
+                int index = int.TryParse(level, out int i) ? i : Array.FindIndex(names, n => n.Equals(level, StringComparison.OrdinalIgnoreCase));
+                if (index < 0 || index >= names.Length)
+                {
+                    Core.Log.Warning($"[dev] mxquality: no level '{level}' (levels: {string.Join(", ", names)})");
+                    return;
+                }
+                QualitySettings.SetQualityLevel(index, true);
+            }
+            Core.Log.Msg($"[dev] mxquality: '{names[QualitySettings.GetQualityLevel()]}' ({QualitySettings.GetQualityLevel()} of {string.Join(", ", names)}), " +
+                         $"texture mipmap limit {QualitySettings.globalTextureMipmapLimit}");
+        }
+
+        // One texel of what the GPU holds: a full-size blit samples the highest mip the GPU has, which the mipmap limit sets.
+        private static Color GpuTexel(Texture2D src, float u, float v)
+        {
+            var rt = RenderTexture.GetTemporary(src.width, src.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            var prev = RenderTexture.active;
+            Texture2D px = null;
+            try
+            {
+                Graphics.Blit(src, rt);
+                RenderTexture.active = rt;
+                px = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
+                int tx = Mathf.Clamp(Mathf.FloorToInt(u * src.width), 0, src.width - 1), ty = Mathf.Clamp(Mathf.FloorToInt(v * src.height), 0, src.height - 1);
+                px.ReadPixels(new Rect(tx, ty, 1, 1), 0, 0, false);
+                px.Apply(false);
+                return px.GetPixel(0, 0);
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                if (px != null) Object.Destroy(px);
+            }
         }
 
         private static void TerrainInfo(string filter, float pixelError)

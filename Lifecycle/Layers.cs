@@ -378,6 +378,15 @@ namespace MapExpansions.Lifecycle
                 d.Exclude.Clear();
                 d.Exclude.AddRange(ex.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrEmpty(x)));
             }
+            if (e["cuts"] is JsonArray cuts)
+            {
+                d.Cuts.Clear();
+                foreach (var c in cuts)
+                {
+                    if (Box(c) is Bounds cut) d.Cuts.Add(cut);
+                    else Core.Log.Warning($"layers: copy '{d.Id}' has a cut without min and max; it is left out");
+                }
+            }
         }
 
         /// <summary>A copy the layer adds; it needs at least an id and a template, a model file or a prefab.</summary>
@@ -458,6 +467,7 @@ namespace MapExpansions.Lifecycle
                 if (d.LightIntensity.HasValue) o["lightIntensity"] = d.LightIntensity.Value;
                 if (!string.IsNullOrEmpty(d.LightSwitch)) o["lightSwitch"] = d.LightSwitch;
                 if (d.Exclude.Count > 0) o["exclude"] = new JsonArray(d.Exclude.Select(x => (JsonNode)x).ToArray());
+                if (d.Cuts.Count > 0) o["cuts"] = new JsonArray(d.Cuts.Select(c => (JsonNode)BoxNode(c)).ToArray());
             }
             if (string.IsNullOrEmpty(d.Onto))
             {

@@ -8,7 +8,11 @@ namespace MapExpansions.World
     /// <summary>Reversible cuts use independent selected geometry; shared original meshes are never changed.</summary>
     internal static class StateCuts
     {
-        private static readonly HashSet<IntPtr> RenderersInUse = new();
+        /// <summary>
+        /// Cut renderers by original. States of different expansions may cut the same renderer (a room's walls opened by two
+        /// extensions on two sides), so each cut is a layer built from the one below it, and only the top layer is drawn.
+        /// </summary>
+        private static readonly Dictionary<IntPtr, Chain> Chains = new();
         private static readonly HashSet<IntPtr> CollidersInUse = new();
         /// <summary>Source colliders a cut switched off while they were on; replacements stand in for them.</summary>
         private static readonly HashSet<IntPtr> CutOff = new();
@@ -17,14 +21,30 @@ namespace MapExpansions.World
         internal static bool HoldsOff(IntPtr collider) => CutOff.Contains(collider);
 
         /// <summary>Whether a state cut switched this renderer off while it was on; a cut skips renderers that are off.</summary>
-        internal static bool HoldsRendererOff(IntPtr renderer) => RenderersInUse.Contains(renderer);
+        internal static bool HoldsRendererOff(IntPtr renderer) => Chains.ContainsKey(renderer);
+
+        private sealed class Chain
+        {
+            internal Renderer Original;
+            internal bool OriginalEnabled;
+            internal readonly List<Layer> Layers = new();
+        }
+
+        private sealed class Layer
+        {
+            internal Lease Lease;
+            internal MeshRenderer Replacement;
+            /// <summary>Takes the replacement out of the LOD group it joined, before it is destroyed.</summary>
+            internal readonly List<Action> Undo = new();
+        }
 
         internal sealed class Lease : IDisposable
         {
             internal BuiltExpansion Owner;
             /// <summary>The rule's signature; the next state keeps the lease when it has a rule with the same one.</summary>
             internal string Signature;
-            internal readonly List<(Renderer renderer, bool enabled)> Renderers = new();
+            /// <summary>Originals whose chain holds a layer of this lease.</summary>
+            internal readonly List<IntPtr> Renderers = new();
             internal readonly List<(Collider collider, bool enabled, Mesh mesh, bool convex)> Colliders = new();
             internal readonly List<GameObject> Objects = new();
             internal readonly List<Object> Assets = new();
@@ -40,8 +60,7 @@ namespace MapExpansions.World
                 Undo.Clear();
                 foreach (var go in Objects) if (go != null) { go.SetActive(false); Object.Destroy(go); }
                 Objects.Clear();
-                foreach (var (r, enabled) in Renderers)
-                    if (r != null) { r.enabled = enabled; RenderersInUse.Remove(r.Pointer); }
+                foreach (var key in Renderers) Unlayer(key, this);
                 Renderers.Clear();
                 foreach (var (c, enabled, mesh, convex) in Colliders)
                 {
@@ -80,33 +99,50 @@ namespace MapExpansions.World
                 foreach (var r in rule.Effect == ObjectEffect.Cut ? part.Renderers : Enumerable.Empty<Renderer>())
                 {
                     if (r == null || !SceneIndex.MatchesSelfOrAncestor(r.transform, selector, default)) continue;
-                    // A switched-off renderer draws nothing, often a collision helper with a default material.
-                    // Its replacement would show up as a plain wall in front of the real one.
-                    if (!r.enabled) { hidden++; continue; }
-                    if (RenderersInUse.Contains(r.Pointer)) throw new InvalidOperationException($"another active state already cuts '{MeshCarver.Path(r.transform)}'");
                     var mr = r.TryCast<MeshRenderer>();
-                    if (mr == null) throw new InvalidOperationException($"state cut renderer '{r.name}' is not a MeshRenderer");
-                    var mesh = b.Own(MeshCarver.BuildForward(mr, $"MapExpansions.{b.Id}.{r.name}.StateCut"));
+                    // A renderer another cut already replaced is cut again from the replacement on top, so both openings show.
+                    Chains.TryGetValue(r.Pointer, out var chain);
+                    if (chain == null)
+                    {
+                        // A switched-off renderer draws nothing, often a collision helper with a default material.
+                        // Its replacement would show up as a plain wall in front of the real one.
+                        if (!r.enabled) { hidden++; continue; }
+                        if (mr == null) throw new InvalidOperationException($"state cut renderer '{r.name}' is not a MeshRenderer");
+                    }
+                    else if (chain.Layers.Any(l => l.Lease == lease))
+                        throw new InvalidOperationException($"state cut '{rule.Key}' reaches '{MeshCarver.Path(r.transform)}' twice");
+                    var source = chain == null ? mr! : chain.Layers[^1].Replacement;
+                    var mesh = b.Own(MeshCarver.BuildForward(source, $"MapExpansions.{b.Id}.{r.name}.StateCut"));
                     if (mesh == null) throw new InvalidOperationException($"state cut renderer '{r.name}' has no selected mesh");
-                    var replacement = IndependentCopies.Renderer(mr, b.Root.transform, mesh, "MapExpansions state cut " + r.name);
-                    replacement.transform.SetPositionAndRotation(mr.transform.position, mr.transform.rotation);
-                    replacement.transform.localScale = mr.transform.lossyScale;
-                    lease.Objects.Add(replacement.gameObject);
+                    var replacement = IndependentCopies.Renderer(source, b.Root.transform, mesh, "MapExpansions state cut " + r.name);
+                    replacement.transform.SetPositionAndRotation(source.transform.position, source.transform.rotation);
+                    replacement.transform.localScale = source.transform.lossyScale;
                     replacement.enabled = true;
-                    var outcome = MeshCarver.CarveRenderer(replacement, boxes, index, b, out int triangles, replacement.transform);
-                    if (outcome == MeshCarver.Outcome.Failed) throw new InvalidOperationException($"state cut renderer '{r.name}' failed; see carver cause above");
-                    if (outcome == MeshCarver.Outcome.Untouched)
-                    { replacement.gameObject.SetActive(false); Object.Destroy(replacement.gameObject); continue; }
+                    var layer = new Layer { Lease = lease, Replacement = replacement };
+                    MeshCarver.Outcome outcome;
+                    int triangles;
+                    try { outcome = MeshCarver.CarveRenderer(replacement, boxes, index, b, out triangles, replacement.transform); }
+                    catch { Object.Destroy(replacement.gameObject); throw; }
+                    if (outcome != MeshCarver.Outcome.Carved)
+                    {
+                        replacement.gameObject.SetActive(false);
+                        Object.Destroy(replacement.gameObject);
+                        if (outcome == MeshCarver.Outcome.Failed) throw new InvalidOperationException($"state cut renderer '{r.name}' failed; see carver cause above");
+                        continue;
+                    }
                     // The copy and its patch stand in for the original, so they are drawn only at the original's LOD
                     // distances; a far-distance proxy box would otherwise cover the building from close up.
-                    int levels = MeshPatch.JoinLod(mr, replacement, b, lease.Undo);
+                    var original = mr ?? source;
+                    int levels = MeshPatch.JoinLod(original, replacement, b, layer.Undo);
                     foreach (var piece in replacement.GetComponentsInChildren<MeshRenderer>(true))
-                        if (piece.Pointer != replacement.Pointer) MeshPatch.JoinLod(mr, piece, b, lease.Undo);
-                    lease.Renderers.Add((r, r.enabled));
-                    RenderersInUse.Add(r.Pointer);
-                    r.enabled = false;
+                        if (piece.Pointer != replacement.Pointer) MeshPatch.JoinLod(original, piece, b, layer.Undo);
+                    if (chain == null) Chains[r.Pointer] = chain = new Chain { Original = r, OriginalEnabled = r.enabled };
+                    source.enabled = false;
+                    chain.Layers.Add(layer);
+                    lease.Renderers.Add(r.Pointer);
                     changed++;
                     Core.Log.Msg($"state cut: '{b.Id}' '{r.name}' cut {triangles} triangles on independent geometry, original retained" +
+                                 (chain.Layers.Count > 1 ? $", layer {chain.Layers.Count} over '{chain.Layers[^2].Lease.Owner.Id}'s cut" : "") +
                                  (levels > 0 ? $", drawn in {levels} LOD levels of its group" : ", no LOD group"));
                 }
                 foreach (var c in part.Colliders)
@@ -217,6 +253,45 @@ namespace MapExpansions.World
             return true;
         }
 
-        internal static void Reset() { RenderersInUse.Clear(); CollidersInUse.Clear(); CutOff.Clear(); }
+        // Removes the lease's layer from the original's chain. The layer below a removed top layer is drawn again, the
+        // original once no layer is left. A layer under another one only served as that layer's source; the cut stays in the
+        // upper layer until its own state changes.
+        private static void Unlayer(IntPtr key, Lease lease)
+        {
+            if (!Chains.TryGetValue(key, out var chain))
+            {
+                Core.Log.Warning($"state cut: '{lease.Owner.Id}' undoes a cut whose renderer has no chain; nothing to restore");
+                return;
+            }
+            int i = chain.Layers.FindIndex(l => l.Lease == lease);
+            if (i < 0)
+            {
+                Core.Log.Warning($"state cut: '{lease.Owner.Id}' undoes a cut of '{chain.Original?.name}' it holds no layer of; nothing to restore");
+                return;
+            }
+            var layer = chain.Layers[i];
+            foreach (var undo in layer.Undo)
+            {
+                try { undo(); }
+                catch (Exception e) { Core.Log.Warning($"state cut: taking a replacement out of its LOD group failed: {e.Message}"); }
+            }
+            if (layer.Replacement != null) { layer.Replacement.gameObject.SetActive(false); Object.Destroy(layer.Replacement.gameObject); }
+            chain.Layers.RemoveAt(i);
+            if (i < chain.Layers.Count)
+            {
+                Core.Log.Warning($"state cut: '{lease.Owner.Id}' undoes its cut of '{chain.Original?.name}' under '{chain.Layers[^1].Lease.Owner.Id}'s cut; " +
+                                 "the opening stays until that state changes");
+                return;
+            }
+            if (chain.Layers.Count > 0)
+            {
+                if (chain.Layers[^1].Replacement != null) chain.Layers[^1].Replacement.enabled = true;
+                return;
+            }
+            if (chain.Original != null) chain.Original.enabled = chain.OriginalEnabled;
+            Chains.Remove(key);
+        }
+
+        internal static void Reset() { Chains.Clear(); CollidersInUse.Clear(); CutOff.Clear(); }
     }
 }

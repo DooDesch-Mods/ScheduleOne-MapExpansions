@@ -7,18 +7,25 @@ namespace MapExpansions.World
 {
     /// <summary>
     /// Terrain layers a world state paints onto the main terrain, such as a trodden path or a gravel patch. The splat
-    /// map is changed in place on the GPU and the painted texels are kept, so the state's removal and the world's
-    /// unload put the original weights back.
+    /// map is changed in place and uploaded with all its mips, and the painted texels are kept, so the state's removal
+    /// and the world's unload put the original weights back.
     /// </summary>
     internal static class StatePaint
     {
         private static readonly List<Lease> Active = new();
+        // Every paint that is on a terrain now, oldest first, so a later upload can build their lower mips again and a
+        // removal can tell which paints went on after it.
+        private static readonly List<Painted> Live = new();
+        // Texture mipmap limit the kept mips were last built for; -1 before the first upload.
+        private static int KeptFor = -1;
 
         internal sealed class Painted
         {
-            internal Terrain Terrain;
+            // The terrain data, not the Terrain: the scene's objects are gone when the world unloads, the data is not.
+            internal TerrainData Data;
             internal string TerrainName;
             internal int Texture;
+            internal int Channel;
             internal RectInt Region;
             internal Color32[] Original;
             internal bool[] Changed;
@@ -32,7 +39,10 @@ namespace MapExpansions.World
 
             /// <summary>
             /// Writes the kept texels back, last painted first. Only the texels this paint changed go back: the rest of
-            /// the region may carry another state's paint since, which stays.
+            /// the region may carry another state's paint since, which stays. Where a paint that went on later also
+            /// changed a texel, that paint keeps it, and its own kept original becomes this paint's original, so either
+            /// order of removal ends on the weights from before both. A paint that fails to go back stays recorded, so a
+            /// later removal or the unload tries again.
             /// </summary>
             public void Dispose()
             {
@@ -40,30 +50,69 @@ namespace MapExpansions.World
                 for (int i = Painted.Count - 1; i >= 0; i--)
                 {
                     var p = Painted[i];
+                    int at = Live.IndexOf(p);
+                    if (at >= 0) Live.RemoveAt(at);
                     try
                     {
-                        if (p.Terrain == null || p.Terrain.terrainData == null)
-                            Core.Log.Msg($"terrain paint: {Owner}: '{p.TerrainName}' is gone; nothing to put back");
+                        if (p.Data == null)
+                            Core.Log.Warning($"terrain paint: {Owner}: the terrain data of '{p.TerrainName}' is unloaded; a reload reads it unpainted");
                         else
                         {
-                            var now = Read(p.Terrain.terrainData, p.Texture, p.Region);
+                            var now = Read(p.Data, p.Texture, p.Region);
+                            var handed = HandOver(p, at);
+                            var keep = new bool[now.Length];
+                            foreach (var h in handed) keep[h.From] = true;
                             for (int k = 0; k < now.Length && k < p.Changed.Length; k++)
-                                if (p.Changed[k]) now[k] = p.Original[k];
-                            Write(p.Terrain.terrainData, p.Texture, p.Region, now);
-                            p.Terrain.terrainData.SyncTexture(TerrainData.AlphamapTextureName);
-                            Core.Log.Msg($"terrain paint: {Owner}: {p.Texels} texels back on '{p.TerrainName}'");
+                                if (p.Changed[k] && !keep[k]) now[k] = p.Original[k];
+                            Write(p.Data, p.Texture, p.Region, now);
+                            foreach (var h in handed) h.To.Original[h.Into] = p.Original[h.From];
+                            Core.Log.Msg($"terrain paint: {Owner}: {p.Texels - handed.Count} texels back on '{p.TerrainName}'" +
+                                         (handed.Count > 0 ? $", {handed.Count} stay under a later paint" : ""));
                         }
+                        Painted.RemoveAt(i);
                     }
                     catch (Exception e)
                     {
-                        RenderTexture.active = null;
+                        if (at >= 0) Live.Insert(Mathf.Min(at, Live.Count), p);
                         errors.Add($"'{p.TerrainName}': {e.Message}");
                     }
-                    Painted.RemoveAt(i);
                 }
-                Active.Remove(this);
+                if (Painted.Count == 0) Active.Remove(this);
                 if (errors.Count > 0) throw new InvalidOperationException($"terrain paint: {Owner}: not all texels came back ({string.Join("; ", errors)})");
             }
+        }
+
+        private readonly struct Handed
+        {
+            internal readonly Painted To;
+            internal readonly int From, Into;
+            internal Handed(Painted to, int from, int into) { To = to; From = from; Into = into; }
+        }
+
+        /// <summary>
+        /// The texels of <paramref name="p"/> that a paint which went on after it also changed: index in p's region,
+        /// that paint, and the index in its region. <paramref name="from"/> is where p stood in <see cref="Live"/>, so
+        /// every live paint from there on is a later one.
+        /// </summary>
+        private static List<Handed> HandOver(Painted p, int from)
+        {
+            var result = new List<Handed>();
+            if (from < 0) return result;
+            for (int j = from; j < Live.Count; j++)
+            {
+                var q = Live[j];
+                if (q.Texture != p.Texture || q.Data != p.Data) continue;
+                int ax0 = Mathf.Max(p.Region.x, q.Region.x), ax1 = Mathf.Min(p.Region.xMax, q.Region.xMax);
+                int ay0 = Mathf.Max(p.Region.y, q.Region.y), ay1 = Mathf.Min(p.Region.yMax, q.Region.yMax);
+                for (int ay = ay0; ay < ay1; ay++)
+                for (int ax = ax0; ax < ax1; ax++)
+                {
+                    int kp = (ay - p.Region.y) * p.Region.width + (ax - p.Region.x);
+                    int kq = (ay - q.Region.y) * q.Region.width + (ax - q.Region.x);
+                    if (p.Changed[kp] && q.Changed[kq]) result.Add(new Handed(q, kp, kq));
+                }
+            }
+            return result;
         }
 
         /// <summary>
@@ -78,16 +127,18 @@ namespace MapExpansions.World
             Rect rect = PaintRect(rule);
             if (rect.width <= 0f || rect.height <= 0f) throw new InvalidOperationException($"{owner}: painting needs an area or a path");
             var lease = new Lease { Owner = owner };
+            var skipped = new List<string>();
             int matched = 0;
             try
             {
                 foreach (var t in part.Terrains)
                 {
-                    if (t == null || t.terrainData == null) continue;
-                    if (!SceneIndex.Matches(t.transform, rule.Name ?? "", rule.Parent)) continue;
+                    if (t == null) { skipped.Add("a destroyed terrain"); continue; }
+                    if (t.terrainData == null) { skipped.Add($"'{t.name}' has no terrain data"); continue; }
+                    if (!SceneIndex.Matches(t.transform, rule.Name ?? "", rule.Parent)) { skipped.Add($"'{t.name}' does not match the name"); continue; }
                     var tp = t.transform.position;
                     var ts = t.terrainData.size;
-                    if (!rect.Overlaps(Rect.MinMaxRect(tp.x, tp.z, tp.x + ts.x, tp.z + ts.z))) continue;
+                    if (!rect.Overlaps(Rect.MinMaxRect(tp.x, tp.z, tp.x + ts.x, tp.z + ts.z))) { skipped.Add($"'{t.name}' lies outside the paint"); continue; }
                     matched++;
                     var painted = Paint(t, rule, rect, owner);
                     lease.Painted.Add(painted);
@@ -100,7 +151,9 @@ namespace MapExpansions.World
                 lease.Dispose();
                 throw;
             }
-            if (matched == 0) throw new InvalidOperationException($"{owner}: no main terrain named '{rule.Name}' lies under the paint");
+            if (matched == 0)
+                throw new InvalidOperationException($"{owner}: no main terrain named '{rule.Name}' lies under the paint " +
+                                                    $"({(skipped.Count > 0 ? string.Join("; ", skipped) : "the main world has no terrain")})");
             Active.Add(lease);
             return lease;
         }
@@ -112,9 +165,43 @@ namespace MapExpansions.World
             {
                 var lease = Active[i];
                 try { lease.Dispose(); }
-                catch (Exception e) { Core.Log.Warning(e.Message); }
+                catch (Exception e) { Core.Log.Error(e.Message); }
             }
             Active.Clear();
+            if (Live.Count > 0)
+                Core.Log.Error($"terrain paint: {Live.Count} paints did not come back before the world unloaded; they are dropped");
+            Live.Clear();
+            KeptFor = -1;
+        }
+
+        /// <summary>
+        /// Builds the kept mips again when the quality level's texture mipmap limit changed since the last upload, so a
+        /// switch in the settings shows the paint at the new level without a reload.
+        /// </summary>
+        internal static void Tick()
+        {
+            if (Live.Count == 0) return;
+            int limit = QualitySettings.globalTextureMipmapLimit;
+            if (limit == KeptFor) return;
+            KeptFor = limit;
+            var done = new List<Painted>();
+            foreach (var p in Live)
+            {
+                bool seen = false;
+                foreach (var d in done) if (d.Texture == p.Texture && d.Data == p.Data) { seen = true; break; }
+                if (seen) continue;
+                done.Add(p);
+                try
+                {
+                    if (p.Data == null) { Core.Log.Warning($"terrain paint: the terrain data of '{p.TerrainName}' is unloaded; no mips to build"); continue; }
+                    Upload(p.Data, p.Texture);
+                    Core.Log.Msg($"terrain paint: kept mips built again on '{p.TerrainName}' for texture mipmap limit {limit}");
+                }
+                catch (Exception e)
+                {
+                    Core.Log.Error($"terrain paint: kept mips on '{p.TerrainName}' for texture mipmap limit {limit} failed: {e.Message}");
+                }
+            }
         }
 
         /// <summary>
@@ -216,6 +303,8 @@ namespace MapExpansions.World
             var original = Read(td, texture, region);
             var pixels = new Color32[original.Length];
             var changed = new bool[original.Length];
+            var w = new float[4];
+            var bytes = new byte[4];
             int texels = 0;
             for (int y = 0; y < region.height; y++)
             {
@@ -229,9 +318,8 @@ namespace MapExpansions.World
                     if (a <= 0.004f) { pixels[i] = src; continue; }
                     texels++;
                     changed[i] = true;
-                    float[] w = { src.r / 255f, src.g / 255f, src.b / 255f, src.a / 255f };
+                    w[0] = src.r / 255f; w[1] = src.g / 255f; w[2] = src.b / 255f; w[3] = src.a / 255f;
                     for (int k = 0; k < 4; k++) w[k] = Mathf.Lerp(w[k], k == channel ? 1f : 0f, a);
-                    byte[] bytes = new byte[4];
                     int sum = 0;
                     for (int k = 0; k < 4; k++)
                     {
@@ -243,9 +331,15 @@ namespace MapExpansions.World
                     pixels[i] = new Color32(bytes[0], bytes[1], bytes[2], bytes[3]);
                 }
             }
-            Write(td, texture, region, pixels);
-            td.SyncTexture(TerrainData.AlphamapTextureName);
-            return new Painted { Terrain = t, TerrainName = t.name, Texture = texture, Region = region, Original = original, Changed = changed, Texels = texels };
+            var painted = new Painted { Data = td, TerrainName = t.name, Texture = texture, Channel = channel, Region = region, Original = original, Changed = changed, Texels = texels };
+            Live.Add(painted);
+            try { Write(td, texture, region, pixels); }
+            catch
+            {
+                Live.Remove(painted);
+                throw;
+            }
+            return painted;
         }
 
         private static int LayerIndex(TerrainData td, string wanted, out string names)
@@ -263,55 +357,105 @@ namespace MapExpansions.World
             return found;
         }
 
-        /// <summary>Reads a region of one splat texture through a full-size render texture.</summary>
+        /// <summary>Reads a region of one splat texture from its CPU copy, which is mip 0 at full resolution.</summary>
         private static Color32[] Read(TerrainData td, int texture, RectInt region)
         {
             var src = td.GetAlphamapTexture(texture);
-            var rt = RenderTexture.GetTemporary(src.width, src.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-            var prev = RenderTexture.active;
-            Texture2D tex = null;
-            try
+            var px = src.GetPixels(region.x, region.y, region.width, region.height);
+            var result = new Color32[px.Length];
+            for (int i = 0; i < px.Length; i++)
             {
-                Graphics.Blit(src, rt);
-                RenderTexture.active = rt;
-                tex = new Texture2D(region.width, region.height, TextureFormat.RGBA32, false, true);
-                tex.ReadPixels(new Rect(region.x, region.y, region.width, region.height), 0, 0, false);
-                tex.Apply(false);
-                var px = tex.GetPixels32();
-                var result = new Color32[px.Length];
-                for (int i = 0; i < px.Length; i++) result[i] = px[i];
-                return result;
+                var c = px[i];
+                result[i] = new Color32((byte)Mathf.RoundToInt(c.r * 255f), (byte)Mathf.RoundToInt(c.g * 255f),
+                    (byte)Mathf.RoundToInt(c.b * 255f), (byte)Mathf.RoundToInt(c.a * 255f));
             }
-            finally
-            {
-                RenderTexture.active = prev;
-                RenderTexture.ReleaseTemporary(rt);
-                if (tex != null) Object.Destroy(tex);
-            }
+            return result;
         }
 
+        /// <summary>Writes a region into the splat texture's CPU copy, then uploads it (see <see cref="Upload"/>).</summary>
         private static void Write(TerrainData td, int texture, RectInt region, Color32[] pixels)
         {
-            var arr = new Il2CppStructArray<Color32>(pixels.Length);
+            var dst = td.GetAlphamapTexture(texture);
+            var arr = new Il2CppStructArray<Color>(pixels.Length);
             for (int i = 0; i < pixels.Length; i++) arr[i] = pixels[i];
-            var tex = new Texture2D(region.width, region.height, TextureFormat.RGBA32, false, true);
-            tex.SetPixels32(arr);
-            tex.Apply(false);
-            var rt = RenderTexture.GetTemporary(region.width, region.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-            var prev = RenderTexture.active;
-            try
-            {
-                Graphics.Blit(tex, rt);
-                RenderTexture.active = rt;
-                td.CopyActiveRenderTextureToTexture(TerrainData.AlphamapTextureName, texture, new RectInt(0, 0, region.width, region.height),
-                    new Vector2Int(region.x, region.y), false);
-            }
-            finally
-            {
-                RenderTexture.active = prev;
-                RenderTexture.ReleaseTemporary(rt);
-                Object.Destroy(tex);
-            }
+            dst.SetPixels(region.x, region.y, region.width, region.height, arr);
+            Upload(td, texture);
         }
+
+        /// <summary>
+        /// Uploads the splat texture with freshly built mips. The terrain shader samples a lower mip whenever the quality
+        /// level sets a texture mipmap limit (Low: 2, a quarter of the resolution), and a GPU copy into mip 0 alone never
+        /// reaches that mip, so the paint stayed invisible there. Rebuilt mips average a stroke into the ground beside
+        /// it, so every live paint on this texture gets its core back in the mips that limit draws before the second
+        /// upload. The base map, which draws the terrain past the basemap distance, is rebuilt from the new weights.
+        /// </summary>
+        private static void Upload(TerrainData td, int texture)
+        {
+            var dst = td.GetAlphamapTexture(texture);
+            dst.Apply(true, false);
+            int limit = QualitySettings.globalTextureMipmapLimit;
+            bool kept = false;
+            foreach (var p in Live)
+            {
+                if (p.Texture != texture || p.Data != td) continue;
+                kept |= KeepCore(dst, p, limit);
+            }
+            if (kept) dst.Apply(false, false);
+            td.SetBaseMapDirty();
+            KeptFor = limit;
+        }
+
+        /// <summary>
+        /// In the mip the quality level draws up close (its texture mipmap limit) and the one after it, a texel whose
+        /// block in mip 0 is at least a quarter strongly painted by this paint (its layer at half weight or more on a
+        /// texel it changed) takes the mean of those texels instead of the mean of the whole block. The stroke then
+        /// stays a stroke where a box filter would thin it into the grass. Without a limit the mips stay box-filtered,
+        /// since full resolution draws the stroke up close and a widened core would only show at mid distance.
+        /// </summary>
+        private static bool KeepCore(Texture2D tex, Painted p, int limit)
+        {
+            if (limit <= 0) return false;
+            int first = limit, last = Mathf.Min(limit + 1, tex.mipmapCount - 1);
+            bool wrote = false;
+            for (int m = first; m <= last; m++)
+            {
+                int s = 1 << m;
+                int mx0 = p.Region.x >> m, my0 = p.Region.y >> m;
+                int mx1 = Mathf.Min((p.Region.xMax - 1) >> m, (tex.width >> m) - 1), my1 = Mathf.Min((p.Region.yMax - 1) >> m, (tex.height >> m) - 1);
+                int mw = mx1 - mx0 + 1, mh = my1 - my0 + 1;
+                if (mw <= 0 || mh <= 0) continue;
+                var src = tex.GetPixels(mx0 * s, my0 * s, mw * s, mh * s, 0);
+                var dst = tex.GetPixels(mx0, my0, mw, mh, m);
+                int sw = mw * s, need = Mathf.Max(1, s * s / 4);
+                for (int y = 0; y < mh; y++)
+                for (int x = 0; x < mw; x++)
+                {
+                    int strong = 0;
+                    var sum = new Vector4();
+                    for (int by = 0; by < s; by++)
+                    {
+                        int ry = (my0 + y) * s + by - p.Region.y;
+                        if (ry < 0 || ry >= p.Region.height) continue;
+                        for (int bx = 0; bx < s; bx++)
+                        {
+                            int rx = (mx0 + x) * s + bx - p.Region.x;
+                            if (rx < 0 || rx >= p.Region.width || !p.Changed[ry * p.Region.width + rx]) continue;
+                            var c = src[(y * s + by) * sw + x * s + bx];
+                            if (Weight(c, p.Channel) < 0.5f) continue;
+                            strong++;
+                            sum += new Vector4(c.r, c.g, c.b, c.a);
+                        }
+                    }
+                    if (strong < need) continue;
+                    sum /= strong;
+                    dst[y * mw + x] = new Color(sum.x, sum.y, sum.z, sum.w);
+                }
+                tex.SetPixels(mx0, my0, mw, mh, dst, m);
+                wrote = true;
+            }
+            return wrote;
+        }
+
+        private static float Weight(Color c, int channel) => channel switch { 0 => c.r, 1 => c.g, 2 => c.b, _ => c.a };
     }
 }

@@ -29,6 +29,8 @@ namespace MapExpansions.World
             public string Name, Path;
             public GameObject Owner;
             public ModularSwitch Switch;
+            /// <summary>A main-world lamp the copy follows instead of a switch, such as one a light timer turns on.</summary>
+            public ToggleableLight Lamp;
             public Light[] Lights;
             public List<Surface> Surfaces;
             public bool? Last;
@@ -58,6 +60,7 @@ namespace MapExpansions.World
         internal static void Follow(string name, string expansion, string owner, GameObject copy, string path, List<Surface> surfaces)
         {
             ModularSwitch modular = null;
+            ToggleableLight lamp = null;
             string copyId = null;
             if (path.StartsWith(CopyPrefix, StringComparison.Ordinal))
             {
@@ -72,9 +75,11 @@ namespace MapExpansions.World
             {
                 var target = MainCopies.FindMain(path);
                 modular = target != null ? target.GetComponent<ModularSwitch>() : null;
-                if (modular == null)
+                // A lamp of the main world without a switch, such as a walkway light its timer turns on at dusk.
+                if (modular == null && target != null) lamp = target.GetComponentInChildren<ToggleableLight>(true);
+                if (modular == null && lamp == null)
                 {
-                    Core.Log.Error($"lamps: {name}: no ModularSwitch at '{path}'; its lamps keep their state");
+                    Core.Log.Error($"lamps: {name}: no ModularSwitch or ToggleableLight at '{path}'; its lamps keep their state");
                     return;
                 }
             }
@@ -87,11 +92,11 @@ namespace MapExpansions.World
                 Core.Log.Warning($"lamps: {name}: the copy has nothing to switch");
             Groups.Add(new Group
             {
-                Name = name, Path = path, Owner = copy, Switch = modular, Lights = lights, Surfaces = surfaces,
+                Name = name, Path = path, Owner = copy, Switch = modular, Lamp = lamp, Lights = lights, Surfaces = surfaces,
                 Expansion = copyId == null ? null : expansion, StateOwner = owner, CopyId = copyId, WaitingSince = Time.unscaledTime
             });
             Core.Log.Msg(copyId == null
-                ? $"lamps: {name} follows '{path}' with {lights.Length} lights and {surfaces.Count} glowing surfaces"
+                ? $"lamps: {name} follows the {(lamp != null ? "lamp" : "switch")} '{path}' with {lights.Length} lights and {surfaces.Count} glowing surfaces"
                 : $"lamps: {name} follows the copied switch '{copyId}' with {lights.Length} lights and {surfaces.Count} glowing surfaces, once it is spawned");
         }
 
@@ -118,15 +123,16 @@ namespace MapExpansions.World
                     }
                     if (!FindCopiedSwitch(group)) continue;
                 }
-                else if (group.Switch == null)
+                else if (group.Switch == null && group.Lamp == null)
                 {
-                    Core.Log.Warning($"lamps: the switch '{group.Path}' of {group.Name} is gone; its lamps keep their state");
+                    Core.Log.Warning($"lamps: the switch or lamp '{group.Path}' of {group.Name} is gone; its lamps keep their state");
                     Groups.RemoveAt(i);
                     continue;
                 }
-                bool on = group.Switch.isOn;
+                bool on = group.Switch != null ? group.Switch.isOn : group.Lamp.isOn;
                 if (group.Last == on) continue;
                 group.Last = on;
+                if (group.CopyId != null) CopySwitchStates.Note(group.Expansion, group.CopyId, on);
                 Apply(group, on);
                 Core.Log.Msg($"lamps: {group.Name} {(on ? "on" : "off")} by '{group.Path}'");
             }
@@ -152,6 +158,7 @@ namespace MapExpansions.World
             group.Last = null;
             group.Warned = false;
             Core.Log.Msg($"lamps: {group.Name} found the copied switch '{group.CopyId}' at {modular.transform.position}");
+            CopySwitchStates.Arrived(group.Name, group.Expansion, group.CopyId, modular);
             return true;
         }
 
