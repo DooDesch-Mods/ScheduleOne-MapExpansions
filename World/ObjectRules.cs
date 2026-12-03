@@ -69,7 +69,7 @@ namespace MapExpansions.World
                     Cut(b, index, part, rule, area, offColliders, rule.Effect == ObjectEffect.Cut);
                     continue;
                 }
-                if (rule.Effect is ObjectEffect.ClearDetails or ObjectEffect.Paint)
+                if (rule.Effect is ObjectEffect.ClearDetails or ObjectEffect.Paint or ObjectEffect.CutHoles)
                 {
                     Core.Log.Error($"rules: '{b.Id}' {rule}: {rule.Effect} only works in a world state; nothing is changed");
                     continue;

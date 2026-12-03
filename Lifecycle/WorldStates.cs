@@ -19,6 +19,7 @@ namespace MapExpansions.Lifecycle
             internal readonly List<ObjectRule> Rules = new();
             internal readonly List<StateCuts.Lease> Cuts = new();
             internal readonly List<StateDetails.Lease> Details = new();
+            internal readonly List<StateHoles.Lease> Holes = new();
             internal readonly List<StatePaint.Lease> Paints = new();
             internal readonly List<ObjectMoves.Lease> Moves = new();
             internal readonly List<MainCopies.Placed> Copies = new();
@@ -91,6 +92,15 @@ namespace MapExpansions.Lifecycle
                     {
                         Details[i].Dispose();
                         Details.RemoveAt(i);
+                    }
+                    catch (Exception e) { errors.Add(e); }
+                }
+                for (int i = Holes.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        Holes[i].Dispose();
+                        Holes.RemoveAt(i);
                     }
                     catch (Exception e) { errors.Add(e); }
                 }
@@ -302,7 +312,7 @@ namespace MapExpansions.Lifecycle
             var ruleIds = new HashSet<string>();
             foreach (var rule in state.Rules)
             {
-                if (!ObjectRules.CanRevert(rule.Effect) && rule.Effect is not (ObjectEffect.Cut or ObjectEffect.CutCollision or ObjectEffect.ClearDetails or ObjectEffect.Paint)) errors.Add($"state '{state.Id}' uses irreversible rule {rule.Effect}");
+                if (!ObjectRules.CanRevert(rule.Effect) && rule.Effect is not (ObjectEffect.Cut or ObjectEffect.CutCollision or ObjectEffect.ClearDetails or ObjectEffect.Paint or ObjectEffect.CutHoles)) errors.Add($"state '{state.Id}' uses irreversible rule {rule.Effect}");
                 if (rule.Side != WorldSide.Main) errors.Add($"state '{state.Id}' rule must select the main world");
                 rule.Key = string.IsNullOrEmpty(rule.Id) ? rule.MadeId() : rule.Id;
                 if (!ruleIds.Add(rule.Key)) errors.Add($"state '{state.Id}' repeats rule '{rule.Key}'");
@@ -497,6 +507,11 @@ namespace MapExpansions.Lifecycle
                 if (r.Effect == ObjectEffect.ClearDetails)
                 {
                     result.Details.Add(StateDetails.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'"));
+                    continue;
+                }
+                if (r.Effect == ObjectEffect.CutHoles)
+                {
+                    result.Holes.Add(StateHoles.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'"));
                     continue;
                 }
                 if (r.Effect == ObjectEffect.Paint)
@@ -781,6 +796,7 @@ namespace MapExpansions.Lifecycle
             UnplacedDormantLogged.Clear();
             StateCuts.Reset();
             StateDetails.Reset();
+            StateHoles.Reset();
             StatePaint.Reset();
             ColliderKeepAlive.Reset();
         }

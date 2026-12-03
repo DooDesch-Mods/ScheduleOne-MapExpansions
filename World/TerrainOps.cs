@@ -243,7 +243,8 @@ namespace MapExpansions.World
             /// holes texture clips it only where the cell is open. <paramref name="slackBelow"/>, when given, replaces it
             /// downwards, for a test whose holes would show where nothing lies under them.
             /// </summary>
-            public int Cut(Terrain t, Rect worldArea, Func<float, float, float, bool> isHole, string reason, float slack = 0f, float? slackBelow = null)
+            public int Cut(Terrain t, Rect worldArea, Func<float, float, float, bool> isHole, string reason, float slack = 0f, float? slackBelow = null,
+                List<int> opened = null)
             {
                 var td = t.terrainData;
                 if (td == null) return 0;
@@ -284,6 +285,7 @@ namespace MapExpansions.World
                         }
                         if (!hole) continue;
                         e.Solid[i] = false;
+                        opened?.Add(i);
                         added++;
                     }
                 }
@@ -325,6 +327,34 @@ namespace MapExpansions.World
                     e.Reasons.Add($"{reason} closed {closed}");
                 }
                 return closed;
+            }
+
+            /// <summary>Closes the given hole cells by index, as <see cref="Cut"/> reported them; returns the number closed.</summary>
+            public int CloseCells(Terrain t, IReadOnlyList<int> cells, string reason)
+            {
+                if (t == null || t.terrainData == null) return 0;
+                var e = Get(t);
+                int closed = 0;
+                foreach (int i in cells)
+                {
+                    if (i < 0 || i >= e.Solid.Length || e.Solid[i]) continue;
+                    e.Solid[i] = true;
+                    closed++;
+                }
+                if (closed > 0)
+                {
+                    e.Added += closed;
+                    e.Reasons.Add($"{reason} closed {closed}");
+                }
+                return closed;
+            }
+
+            /// <summary>Size of one hole cell of the terrain in metres (x, z).</summary>
+            public static Vector2 CellSize(Terrain t)
+            {
+                var td = t.terrainData;
+                int res = Math.Max(1, td.holesResolution);
+                return new Vector2(td.size.x / res, td.size.z / res);
             }
 
             private static readonly (float, float)[] Corners = { (0f, 0f), (-1f, -1f), (1f, -1f), (-1f, 1f), (1f, 1f) };
