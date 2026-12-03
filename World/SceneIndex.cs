@@ -34,7 +34,7 @@ namespace MapExpansions.World
             {
                 _part = part;
                 foreach (var r in part.Renderers) if (r != null) _renderers.Add((r, r.transform.Pointer, r.bounds));
-                foreach (var c in part.Colliders) if (c != null) _colliders.Add((c, c.transform.Pointer, c.bounds));
+                foreach (var c in part.Colliders) if (c != null) _colliders.Add((c, c.transform.Pointer, ColliderBounds(c)));
                 foreach (var l in part.Lights) if (l != null) _lights.Add((l, l.transform.Pointer, l.transform.position));
             }
 
@@ -125,6 +125,44 @@ namespace MapExpansions.World
             return false;
         }
 
+        /// <summary>
+        /// World bounds of a collider from its shape. Physics reports a zero-size box at the pivot for a collider that is
+        /// not in the physics scene (its object inactive or the collider off), which is how a joining client sees a
+        /// property's colliders while the world states apply: a wall box offset from its building's pivot then missed
+        /// the rule area meant for it.
+        /// </summary>
+        public static Bounds ColliderBounds(Collider c)
+        {
+            var physics = c.bounds;
+            if (physics.size != Vector3.zero) return physics;
+            var t = c.transform;
+            var box = c.TryCast<BoxCollider>();
+            if (box != null) return Transformed(t, new Bounds(box.center, box.size));
+            var mesh = c.TryCast<MeshCollider>();
+            if (mesh != null && mesh.sharedMesh != null) return Transformed(t, mesh.sharedMesh.bounds);
+            var sphere = c.TryCast<SphereCollider>();
+            if (sphere != null) return Transformed(t, new Bounds(sphere.center, Vector3.one * (sphere.radius * 2f)));
+            var capsule = c.TryCast<CapsuleCollider>();
+            if (capsule != null)
+            {
+                var size = Vector3.one * (capsule.radius * 2f);
+                size[capsule.direction] = Mathf.Max(capsule.height, capsule.radius * 2f);
+                return Transformed(t, new Bounds(capsule.center, size));
+            }
+            return physics;
+        }
+
+        private static Bounds Transformed(Transform t, Bounds local)
+        {
+            var world = new Bounds(t.TransformPoint(local.min), Vector3.zero);
+            for (int i = 1; i < 8; i++)
+                world.Encapsulate(t.TransformPoint(new Vector3(
+                    (i & 1) == 0 ? local.min.x : local.max.x,
+                    (i & 2) == 0 ? local.min.y : local.max.y,
+                    (i & 4) == 0 ? local.min.z : local.max.z)));
+            return world;
+        }
+
         /// <summary>True when the transform or one of its ancestors matches the rule.</summary>
         public static bool MatchesSelfOrAncestor(Transform t, ObjectRule rule, Bounds worldArea)
         {
@@ -137,7 +175,7 @@ namespace MapExpansions.World
                 // A switched-off renderer is not seen, so it says nothing about where the object is. The game's collider
                 // cubes keep one with the mesh scale of the whole building and the collider as a box offset in it: the
                 // motel room's front wall boxes matched a rule meant for its back wall through these bounds.
-                if ((r != null && r.enabled && r.bounds.Intersects(worldArea)) || (c != null && c.bounds.Intersects(worldArea))) return true;
+                if ((r != null && r.enabled && r.bounds.Intersects(worldArea)) || (c != null && ColliderBounds(c).Intersects(worldArea))) return true;
                 // A lamp has no bounds of its own; it belongs to the area it shines from.
                 if (r == null && c == null && t.GetComponent<Light>() != null && worldArea.Contains(t.position)) return true;
             }
