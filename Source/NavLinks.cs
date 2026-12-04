@@ -267,19 +267,20 @@ namespace MapExpansions.Source
                             Core.Log.Warning($"nav link: {__instance.gameObject.name} stood on a removed link at {agent.transform.position}; ended it there");
                         return false;
                     }
+                    // A link that is no seam of ours, or one a state change removed, is walked to its end like a seam:
+                    // the game's ladder code would throw on it every frame, and ending it on the spot would put the NPC
+                    // at the far end in one frame.
                     bool retired = false;
                     if (!IsOurs(link.startPos, link.endPos))
                     {
+                        retired = true;
                         if (!Matches(Retired, link.startPos, link.endPos))
                         {
-                            agent.CompleteOffMeshLink();
                             if (FirstReport(__instance, Report.Unknown, link.startPos))
                                 Core.Log.Warning($"nav link: {__instance.gameObject.name} stood on a link without OffMeshLink {link.startPos} -> {link.endPos} " +
-                                                 "that is no MapExpansions seam; ended it where the NPC stands, since the game's ladder code would throw on it");
-                            return false;
+                                                 "that is no MapExpansions seam; walks it to the link's end, since the game's ladder code would throw on it");
                         }
-                        retired = true;
-                        if (FirstReport(__instance, Report.Retired, link.startPos))
+                        else if (FirstReport(__instance, Report.Retired, link.startPos))
                             Core.Log.Msg($"nav link: {__instance.gameObject.name} stood on seam {link.startPos} -> {link.endPos} when a state change removed it; walks it to its end");
                     }
 
@@ -293,7 +294,7 @@ namespace MapExpansions.Source
                     {
                         agent.CompleteOffMeshLink();
                         if (retired && FirstReport(__instance, Report.RetiredDone, link.startPos))
-                            Core.Log.Msg($"nav link: {__instance.gameObject.name} reached the end {link.endPos} of the removed seam");
+                            Core.Log.Msg($"nav link: {__instance.gameObject.name} reached the end {link.endPos} of a link that is no current seam");
                         Record(__instance.gameObject.name, link.startPos, link.endPos, agent.destination);
 #if DEBUG
                         Core.Log.Msg($"nav link: {__instance.gameObject.name} crossed a seam {link.startPos} -> {link.endPos} toward {agent.destination}, path {agent.pathStatus}, {agent.path?.corners?.Length ?? 0} corners ({_crossings} crossings)");
