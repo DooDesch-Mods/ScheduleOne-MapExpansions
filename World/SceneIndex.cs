@@ -23,7 +23,8 @@ namespace MapExpansions.World
         /// Where each renderer, collider and light of one part stood when it was first read, as plain boxes. A rule with
         /// an area asks only the objects whose box then lay within <see cref="Margin"/> of the area for their live bounds,
         /// so a state change does not read the bounds of the whole map again. An object without bounds then (inactive) is
-        /// always asked. An object that moved further than the margin since then is not found by its new place.
+        /// always asked, and so is one below a non-kinematic rigidbody. Any other object that moved further than the margin
+        /// since then is not found by its new place.
         /// </summary>
         public sealed class AreaSnapshot
         {
@@ -60,15 +61,19 @@ namespace MapExpansions.World
             private readonly List<(Light Item, IntPtr Owner, Box Box)> _lights = new();
             private readonly Dictionary<IntPtr, List<int>> _rendererOwners = new();
             private readonly Dictionary<IntPtr, List<int>> _colliderOwners = new();
-            private int _unknown;
+            private int _unknown, _moving;
 
             public AreaSnapshot(Part part)
             {
                 _part = part;
+                // Props on a moving body (bins, carts) can be pushed anywhere after the snapshot, so their boxes count as
+                // unknown and are always read live.
+                var moving = MovingParts();
                 foreach (var r in part.Renderers)
                 {
                     if (r == null) continue;
                     var entry = (r, r.transform.Pointer, Box.Of(r.bounds));
+                    if (moving.Contains(r.Pointer)) { entry.Item3.Known = false; _moving++; }
                     if (!entry.Item3.Known) _unknown++;
                     Group(_rendererOwners, entry.Pointer, _renderers.Count);
                     _renderers.Add(entry);
@@ -77,11 +82,25 @@ namespace MapExpansions.World
                 {
                     if (c == null) continue;
                     var entry = (c, c.transform.Pointer, Box.Of(ColliderBounds(c)));
+                    if (moving.Contains(c.Pointer)) { entry.Item3.Known = false; _moving++; }
                     if (!entry.Item3.Known) _unknown++;
                     Group(_colliderOwners, entry.Pointer, _colliders.Count);
                     _colliders.Add(entry);
                 }
                 foreach (var l in part.Lights) if (l != null) _lights.Add((l, l.transform.Pointer, Box.At(l.transform.position)));
+            }
+
+            /// <summary>The renderers and colliders below a non-kinematic rigidbody, in every loaded scene.</summary>
+            private static HashSet<IntPtr> MovingParts()
+            {
+                var parts = new HashSet<IntPtr>();
+                foreach (var body in UnityEngine.Object.FindObjectsOfType<Rigidbody>(true))
+                {
+                    if (body == null || body.isKinematic) continue;
+                    foreach (var r in body.GetComponentsInChildren<Renderer>(true)) if (r != null) parts.Add(r.Pointer);
+                    foreach (var c in body.GetComponentsInChildren<Collider>(true)) if (c != null) parts.Add(c.Pointer);
+                }
+                return parts;
             }
 
             private static void Group(Dictionary<IntPtr, List<int>> owners, IntPtr owner, int at)
@@ -92,7 +111,7 @@ namespace MapExpansions.World
 
             public int Count => _renderers.Count + _colliders.Count;
 
-            public string Describe() => $"{_renderers.Count} renderers, {_colliders.Count} colliders, {_lights.Count} lights, {_unknown} without bounds";
+            public string Describe() => $"{_renderers.Count} renderers, {_colliders.Count} colliders, {_lights.Count} lights, {_unknown} read live ({_moving} on moving bodies)";
 
             /// <summary>The part's objects a rule with this area can select; terrains are few and stay in.</summary>
             public Part Near(Bounds area)

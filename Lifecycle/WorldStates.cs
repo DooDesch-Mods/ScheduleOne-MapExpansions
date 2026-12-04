@@ -477,6 +477,7 @@ namespace MapExpansions.Lifecycle
             var wanted = next.Rules.Where(r => HoldingEffects.Contains(r.Effect)).Select(WorldStateSignatures.OfHold).ToList();
             if (wanted.Count == 0) return;
             var fresh = next.Copies.Where(c => !keptCopies.Contains(c.Id)).ToList();
+            var dropped = previous.Cuts.Where(c => !carry.Cuts.Contains(c)).ToList();
             HashSet<IntPtr> sources = null;
             foreach (var rule in previous.Rules)
             {
@@ -484,6 +485,15 @@ namespace MapExpansions.Lifecycle
                 string signature = WorldStateSignatures.OfHold(rule);
                 if (!wanted.Contains(signature)) continue;
                 var held = ObjectRules.Held(previous.Expansion.Id, rule);
+                // A cut that ran first switched the target off, so the rule only counts it. When that cut goes, it switches
+                // the target on again; the rule has to switch it off in the next state.
+                var underDropped = held.FirstOrDefault(h => dropped.Any(lease => lease.Holds(h.Key)));
+                if (underDropped.Key != IntPtr.Zero)
+                {
+                    Core.Log.Msg($"world state: '{previous.Expansion.Id}' rule '{rule.Key}' is applied again: a cut that goes with '{previous.State.Id}' holds " +
+                                 $"'{(underDropped.Target != null ? MeshCarver.Path(underDropped.Target.transform) : "a removed object")}' off");
+                    continue;
+                }
                 if (fresh.Count > 0)
                 {
                     if (carry.Lookup == null)
