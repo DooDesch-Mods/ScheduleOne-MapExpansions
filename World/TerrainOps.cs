@@ -252,7 +252,19 @@ namespace MapExpansions.World
                 if (td != null) Known.Remove(td.GetInstanceID());
             }
 
+            /// <summary>
+            /// When the world goes: drops every remembered holes array. The cloned terrain data goes with the world, and the
+            /// next load clones it again under a new instance id, so the old arrays would never be read again.
+            /// </summary>
+            public static void Reset()
+            {
+                int count = Known.Count;
+                Known.Clear();
+                Core.Log.Msg($"terrain: {count} remembered hole masks dropped");
+            }
+
             private readonly Dictionary<IntPtr, Entry> _entries = new();
+            private readonly HashSet<IntPtr> _written = new();
             private readonly BuiltExpansion _owner;
 
             public HoleMask(BuiltExpansion owner) => _owner = owner;
@@ -401,10 +413,14 @@ namespace MapExpansions.World
                 return e;
             }
 
+            /// <summary>Whether the last <see cref="Apply"/> wrote this terrain's changed cells.</summary>
+            public bool Written(Terrain t) => t != null && _written.Contains(t.Pointer);
+
             /// <summary>Writes every changed terrain; returns the number of terrains written.</summary>
             public int Apply()
             {
                 int written = 0;
+                _written.Clear();
                 foreach (var e in _entries.Values)
                 {
                     if (e.Added == 0 || e.Terrain == null) continue;
@@ -417,12 +433,13 @@ namespace MapExpansions.World
                         WriteHoles(td, e.Res, e.Solid, rect);
                         Known[td.GetInstanceID()] = (bool[])e.Solid.Clone();
                         written++;
+                        _written.Add(e.Terrain.Pointer);
                         Core.Log.Msg($"terrain: '{e.Terrain.name}' {e.Added} hole cells changed ({string.Join(", ", e.Reasons)}) in a {rect.width} x {rect.height} block in {sw.ElapsedMilliseconds} ms");
                     }
                     catch (Exception ex)
                     {
                         RenderTexture.active = null;
-                        Core.Log.Error($"terrain: writing the holes of '{e.Terrain.name}' failed; it stays closed: {ex}");
+                        Core.Log.Error($"terrain: writing the holes of '{e.Terrain.name}' failed; its {e.Added} changed cells keep their old state: {ex}");
                     }
                 }
                 return written;

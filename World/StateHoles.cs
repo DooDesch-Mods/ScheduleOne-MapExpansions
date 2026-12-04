@@ -17,11 +17,15 @@ namespace MapExpansions.World
             internal BuiltExpansion Expansion;
             internal readonly List<(Terrain Terrain, string Name, List<int> Cells)> Opened = new();
 
-            /// <summary>Closes the opened cells again, terrain by terrain.</summary>
+            /// <summary>
+            /// Closes the opened cells again, terrain by terrain. A terrain whose write failed stays in the lease, which
+            /// stays active, so a repeated removal or the reset at teardown closes its cells.
+            /// </summary>
             public void Dispose()
             {
                 var errors = new List<string>();
                 var mask = new TerrainOps.HoleMask(Expansion);
+                var closedOn = new int[Opened.Count];
                 for (int i = Opened.Count - 1; i >= 0; i--)
                 {
                     var (terrain, name, cells) = Opened[i];
@@ -31,14 +35,25 @@ namespace MapExpansions.World
                         Core.Log.Msg($"terrain holes: {Owner}: '{name}' is gone, its {cells.Count} cells went with it");
                         continue;
                     }
-                    int closed = mask.CloseCells(terrain, cells, Owner);
+                    int closed = closedOn[i] = mask.CloseCells(terrain, cells, Owner);
                     if (closed != cells.Count) errors.Add($"'{name}' closed {closed} of {cells.Count} cells");
-                    else Core.Log.Msg($"terrain holes: {Owner}: {closed} cells closed again on '{name}'");
                 }
-                try { mask.Apply(); }
-                catch (Exception e) { errors.Add("writing the holes failed: " + e.Message); }
+                mask.Apply();
+                var unwritten = new List<(Terrain Terrain, string Name, List<int> Cells)>();
+                for (int i = 0; i < Opened.Count; i++)
+                {
+                    var (terrain, name, cells) = Opened[i];
+                    if (terrain == null || closedOn[i] == 0) continue;
+                    if (mask.Written(terrain)) Core.Log.Msg($"terrain holes: {Owner}: {closedOn[i]} cells closed again on '{name}'");
+                    else
+                    {
+                        unwritten.Add(Opened[i]);
+                        errors.Add($"writing the {closedOn[i]} closed cells of '{name}' failed; they stay open until the removal is repeated");
+                    }
+                }
                 Opened.Clear();
-                Active.Remove(this);
+                Opened.AddRange(unwritten);
+                if (unwritten.Count == 0) Active.Remove(this);
                 if (errors.Count > 0) throw new InvalidOperationException($"terrain holes: {Owner}: not every cell closed ({string.Join("; ", errors)})");
             }
         }
@@ -73,6 +88,16 @@ namespace MapExpansions.World
             if (total == 0) Core.Log.Warning($"terrain holes: {owner}: the area holds no ground; no cell was opened");
             mask.Apply();
             Active.Add(lease);
+            var failed = lease.Opened.Where(o => o.Cells.Count > 0 && !mask.Written(o.Terrain)).Select(o => o.Name).ToList();
+            if (failed.Count > 0)
+            {
+                // The state would stand without its opening. The cells of the terrains that were written close again, and
+                // the transition fails, so the state rolls back.
+                lease.Opened.RemoveAll(o => o.Cells.Count > 0 && !mask.Written(o.Terrain));
+                try { lease.Dispose(); }
+                catch (Exception e) { Core.Log.Error($"terrain holes: {owner}: closing the written cells after the failed write failed: {e.Message}"); }
+                throw new InvalidOperationException($"{owner}: writing the terrain holes of {string.Join(", ", failed.Select(n => $"'{n}'"))} failed");
+            }
             return lease;
         }
 
