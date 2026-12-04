@@ -11,6 +11,8 @@ namespace MapExpansions.World
         /// <summary>
         /// Cut renderers by original. States of different expansions may cut the same renderer (a room's walls opened by two
         /// extensions on two sides), so each cut is a layer built from the one below it, and only the top layer is drawn.
+        /// The patch pieces of every layer stay drawn, since the layers above lack the triangles they stand in for. When a
+        /// layer goes, the layers above it are built again from the one below it.
         /// </summary>
         private static readonly Dictionary<IntPtr, Chain> Chains = new();
         private static readonly HashSet<IntPtr> CollidersInUse = new();
@@ -28,19 +30,22 @@ namespace MapExpansions.World
             internal Renderer Original;
             internal bool OriginalEnabled;
             internal readonly List<Layer> Layers = new();
-            /// <summary>
-            /// Expansions whose layer was taken out under another layer, by the index it had: every layer from that index up
-            /// was carved from it and still shows its opening.
-            /// </summary>
-            internal readonly Dictionary<string, int> LeftOpen = new();
         }
 
         private sealed class Layer
         {
+            /// <summary>
+            /// The lease whose cut the layer draws. Null when that lease went but the layers above could not be built
+            /// again: they still show its opening, so the layer stays for its patch pieces until it is the top.
+            /// </summary>
             internal Lease Lease;
+            internal BuiltExpansion Owner;
+            internal OrientedBox[] Boxes;
             internal MeshRenderer Replacement;
             /// <summary>Takes the replacement out of the LOD group it joined, before it is destroyed.</summary>
             internal readonly List<Action> Undo = new();
+            /// <summary>The meshes made for this layer: its copy of the mesh below and its patch pieces.</summary>
+            internal readonly List<Object> Assets = new();
         }
 
         internal sealed class Lease : IDisposable
@@ -55,6 +60,10 @@ namespace MapExpansions.World
             internal readonly List<Object> Assets = new();
             /// <summary>Takes the replacements out of the LOD groups they joined, before they are destroyed.</summary>
             internal readonly List<Action> Undo = new();
+
+            /// <summary>Whether this lease switched off the renderer or collider with this pointer.</summary>
+            internal bool Holds(IntPtr key) => Renderers.Contains(key) || Colliders.Any(c => c.collider != null && c.collider.Pointer == key);
+
             public void Dispose()
             {
                 foreach (var undo in Undo)
@@ -92,7 +101,7 @@ namespace MapExpansions.World
             var full = index.Of(WorldSide.Main, b);
             if (full == null) throw new InvalidOperationException("state cut has no main-world index");
             var lease = new Lease { Owner = b };
-            int ownedBefore = b.Owned.Count, changed = 0, hidden = 0, reopened = 0;
+            int ownedBefore = b.Owned.Count, changed = 0, hidden = 0;
             // A renderer is cut once per state, so further areas of the same rule go into the same pass.
             var areas = new List<Bounds> { rule.Area };
             areas.AddRange(rule.Openings.Where(o => o.size != Vector3.zero));
@@ -128,13 +137,14 @@ namespace MapExpansions.World
                         throw new InvalidOperationException($"state cut '{rule.Key}' reaches '{MeshCarver.Path(r.transform)}' twice");
                     var source = chain == null ? mr! : chain.Layers[^1].Replacement;
                     long at = clock.ElapsedMilliseconds;
+                    int layerOwned = b.Owned.Count;
                     var mesh = b.Own(MeshCarver.BuildForward(source, $"MapExpansions.{b.Id}.{r.name}.StateCut"));
                     if (mesh == null) throw new InvalidOperationException($"state cut renderer '{r.name}' has no selected mesh");
                     var replacement = IndependentCopies.Renderer(source, b.Root.transform, mesh, "MapExpansions state cut " + r.name);
                     replacement.transform.SetPositionAndRotation(source.transform.position, source.transform.rotation);
                     replacement.transform.localScale = source.transform.lossyScale;
                     replacement.enabled = true;
-                    var layer = new Layer { Lease = lease, Replacement = replacement };
+                    var layer = new Layer { Lease = lease, Owner = b, Boxes = boxes, Replacement = replacement };
                     MeshCarver.Outcome outcome;
                     int triangles;
                     copyMs += clock.ElapsedMilliseconds - at;
@@ -147,15 +157,9 @@ namespace MapExpansions.World
                         replacement.gameObject.SetActive(false);
                         Object.Destroy(replacement.gameObject);
                         if (outcome == MeshCarver.Outcome.Failed) throw new InvalidOperationException($"state cut renderer '{r.name}' failed; see carver cause above");
-                        // This expansion's earlier cut still shows in the layers above where its own layer was: the area is
-                        // open already, so the cut holds without a layer of its own.
-                        if (chain != null && chain.LeftOpen.ContainsKey(b.Id))
-                        {
-                            reopened++;
-                            Core.Log.Msg($"state cut: '{b.Id}' '{r.name}' is still open from its earlier cut under '{chain.Layers[^1].Lease.Owner.Id}'s cut; no new layer");
-                        }
                         continue;
                     }
+                    layer.Assets.AddRange(b.Owned.Skip(layerOwned));
                     // The copy and its patch stand in for the original, so they are drawn only at the original's LOD
                     // distances; a far-distance proxy box would otherwise cover the building from close up.
                     var original = mr ?? source;
@@ -170,7 +174,7 @@ namespace MapExpansions.World
                     lease.Renderers.Add(r.Pointer);
                     changed++;
                     Core.Log.Msg($"state cut: '{b.Id}' '{r.name}' cut {triangles} triangles on independent geometry, original retained" +
-                                 (chain.Layers.Count > 1 ? $", layer {chain.Layers.Count} over '{chain.Layers[^2].Lease.Owner.Id}'s cut" : "") +
+                                 (chain.Layers.Count > 1 ? $", layer {chain.Layers.Count} over '{chain.Layers[^2].Owner.Id}'s cut" : "") +
                                  (levels > 0 ? $", drawn in {levels} LOD levels of its group" : ", no LOD group"));
                 }
                 long renderersMs = clock.ElapsedMilliseconds;
@@ -212,7 +216,7 @@ namespace MapExpansions.World
                     else throw new InvalidOperationException($"state cut collider '{c.name}' is neither box nor mesh");
                 }
                 collidersMs = clock.ElapsedMilliseconds - renderersMs;
-                if (changed == 0 && reopened == 0) throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area");
+                if (changed == 0) throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area");
                 lease.Assets.AddRange(b.Owned.Skip(ownedBefore));
                 foreach (var (source, _, _, _) in lease.Colliders) offColliders.Add(source.Pointer);
                 long syncAt = clock.ElapsedMilliseconds;
@@ -288,9 +292,9 @@ namespace MapExpansions.World
             return true;
         }
 
-        // Removes the lease's layer from the original's chain. The layer below a removed top layer is drawn again, the
-        // original once no layer is left. A layer under another one only served as that layer's source; the cut stays in the
-        // upper layer until its own state changes.
+        // Removes the lease's layer from the original's chain. The layers above it were built from it and lack the triangles
+        // it cut, so they are built again from the layer below it: the removed opening closes and theirs stay. The top
+        // layer is drawn, the original once no layer is left.
         private static void Unlayer(IntPtr key, Lease lease)
         {
             if (!Chains.TryGetValue(key, out var chain))
@@ -305,35 +309,141 @@ namespace MapExpansions.World
                 return;
             }
             var layer = chain.Layers[i];
-            foreach (var undo in layer.Undo)
+            if (i < chain.Layers.Count - 1 && !Rebuild(chain, i))
             {
-                try { undo(); }
-                catch (Exception e) { Core.Log.Warning($"state cut: taking a replacement out of its LOD group failed: {e.Message}"); }
+                // The layers above still show this opening. The layer stays without its lease, so its patch pieces keep
+                // the opening's edge whole, and goes once it is the top.
+                layer.Lease = null;
+                lease.Assets.RemoveAll(a => layer.Assets.Contains(a));
+                Core.Log.Error($"state cut: '{lease.Owner.Id}' undoes its cut of '{chain.Original?.name}' under '{chain.Layers[^1].Owner.Id}'s cut, " +
+                               "which could not be built again; the opening stays until that state changes");
+                return;
             }
-            if (layer.Replacement != null) { layer.Replacement.gameObject.SetActive(false); Object.Destroy(layer.Replacement.gameObject); }
+            // The removed layer's meshes go with its lease.
+            Discard(layer.Owner, layer.Replacement, layer.Undo, null);
             chain.Layers.RemoveAt(i);
-            // Openings left in the layers above a removed one stay where they are; an opening whose layers are all gone is
-            // closed.
-            foreach (var id in chain.LeftOpen.Keys.ToList())
+            Expose(key, chain);
+        }
+
+        // Draws the chain's top layer, after layers that stayed only for the layers above them went; the original once no
+        // layer is left.
+        private static void Expose(IntPtr key, Chain chain)
+        {
+            while (chain.Layers.Count > 0 && chain.Layers[^1].Lease == null)
             {
-                int from = chain.LeftOpen[id] > i ? chain.LeftOpen[id] - 1 : chain.LeftOpen[id];
-                if (from >= chain.Layers.Count) chain.LeftOpen.Remove(id);
-                else chain.LeftOpen[id] = from;
+                var ghost = chain.Layers[^1];
+                chain.Layers.RemoveAt(chain.Layers.Count - 1);
+                Discard(ghost.Owner, ghost.Replacement, ghost.Undo, ghost.Assets);
+                Core.Log.Msg($"state cut: the opening '{ghost.Owner.Id}' left in '{chain.Original?.name}' closed with the layers above it");
             }
-            if (i < chain.Layers.Count)
-            {
-                chain.LeftOpen[lease.Owner.Id] = i;
-                Core.Log.Warning($"state cut: '{lease.Owner.Id}' undoes its cut of '{chain.Original?.name}' under '{chain.Layers[^1].Lease.Owner.Id}'s cut; " +
-                                 "the opening stays until that state changes");
-                return;
-            }
-            if (chain.Layers.Count > 0)
-            {
-                if (chain.Layers[^1].Replacement != null) chain.Layers[^1].Replacement.enabled = true;
-                return;
-            }
+            for (int k = 0; k < chain.Layers.Count; k++)
+                if (chain.Layers[k].Replacement != null) chain.Layers[k].Replacement.enabled = k == chain.Layers.Count - 1;
+            if (chain.Layers.Count > 0) return;
             if (chain.Original != null) chain.Original.enabled = chain.OriginalEnabled;
             Chains.Remove(key);
+        }
+
+        /// <summary>A layer built again on a new source, before it takes the old one's place.</summary>
+        private sealed class Rebuilt
+        {
+            internal Layer Layer;
+            internal MeshRenderer Replacement;
+            internal int Triangles;
+            internal readonly List<Action> Undo = new();
+            internal readonly List<Object> Assets = new();
+        }
+
+        // Builds the layers above the removed one again, each from the one below it, starting at the removed layer's
+        // source. Layers kept only for a gone lease's opening are dropped, so that opening closes too. Either every layer is
+        // replaced or none is.
+        private static bool Rebuild(Chain chain, int removed)
+        {
+            var original = chain.Original != null ? chain.Original.TryCast<MeshRenderer>() : null;
+            if (original == null)
+            {
+                Core.Log.Error($"state cut: the renderer under the cuts is gone; the layers above layer {removed + 1} cannot be built again");
+                return false;
+            }
+            var below = removed == 0 ? original : chain.Layers[removed - 1].Replacement;
+            var fresh = new List<Rebuilt>();
+            var ghosts = new List<Layer>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                for (int k = removed + 1; k < chain.Layers.Count; k++)
+                {
+                    var layer = chain.Layers[k];
+                    if (layer.Lease == null) { ghosts.Add(layer); continue; }
+                    var made = new Rebuilt { Layer = layer };
+                    fresh.Add(made);
+                    Recut(original, below, made);
+                    below = made.Replacement;
+                }
+            }
+            catch (Exception e)
+            {
+                foreach (var made in fresh) Discard(made.Layer.Owner, made.Replacement, made.Undo, made.Assets);
+                Core.Log.Error($"state cut: building the cuts over '{original.name}' again failed: {e.Message}");
+                return false;
+            }
+            foreach (var ghost in ghosts)
+            {
+                chain.Layers.Remove(ghost);
+                Discard(ghost.Owner, ghost.Replacement, ghost.Undo, ghost.Assets);
+            }
+            foreach (var made in fresh)
+            {
+                var layer = made.Layer;
+                layer.Lease.Assets.RemoveAll(a => layer.Assets.Contains(a));
+                Discard(layer.Owner, layer.Replacement, layer.Undo, layer.Assets);
+                layer.Replacement = made.Replacement;
+                layer.Undo.AddRange(made.Undo);
+                layer.Assets.AddRange(made.Assets);
+                layer.Lease.Assets.AddRange(made.Assets);
+                Core.Log.Msg($"state cut: '{layer.Owner.Id}' '{original.name}' built again on the layer below after a cut under it went, {made.Triangles} triangles cut");
+            }
+            Core.Log.Msg($"state cut: '{original.name}' rebuilt {fresh.Count} layers, dropped {ghosts.Count} left openings in {clock.ElapsedMilliseconds} ms");
+            return true;
+        }
+
+        // Builds one layer's cut again on a new source. The meshes it makes go into made.Assets even when it throws.
+        private static void Recut(MeshRenderer original, MeshRenderer below, Rebuilt made)
+        {
+            var b = made.Layer.Owner;
+            if (b.Root == null) throw new InvalidOperationException($"'{b.Id}' has no root for the layer");
+            int ownedBefore = b.Owned.Count;
+            try
+            {
+                var mesh = b.Own(MeshCarver.BuildForward(below, $"MapExpansions.{b.Id}.{original.name}.StateCut"));
+                if (mesh == null) throw new InvalidOperationException($"the layer under '{b.Id}'s cut has no selected mesh");
+                var replacement = made.Replacement = IndependentCopies.Renderer(below, b.Root.transform, mesh, "MapExpansions state cut " + original.name);
+                replacement.transform.SetPositionAndRotation(below.transform.position, below.transform.rotation);
+                replacement.transform.localScale = below.transform.lossyScale;
+                replacement.enabled = true;
+                var outcome = MeshCarver.CarveRenderer(replacement, made.Layer.Boxes, null, b, out made.Triangles, replacement.transform, new HashSet<IntPtr> { mesh.Pointer });
+                if (outcome != MeshCarver.Outcome.Carved)
+                    throw new InvalidOperationException($"'{b.Id}'s cut " + (outcome == MeshCarver.Outcome.Failed ? "failed; see carver cause above" : "reaches nothing of the layer below"));
+                MeshPatch.JoinLod(original, replacement, b, made.Undo);
+                foreach (var piece in replacement.GetComponentsInChildren<MeshRenderer>(true))
+                    if (piece.Pointer != replacement.Pointer) MeshPatch.JoinLod(original, piece, b, made.Undo);
+            }
+            finally { made.Assets.AddRange(b.Owned.Skip(ownedBefore)); }
+        }
+
+        // Takes a replacement out of its LOD groups and destroys it, with its patch pieces; and the given meshes.
+        private static void Discard(BuiltExpansion owner, MeshRenderer replacement, List<Action> undo, List<Object> assets)
+        {
+            foreach (var step in undo)
+            {
+                try { step(); }
+                catch (Exception e) { Core.Log.Warning($"state cut: taking a replacement out of its LOD group failed: {e.Message}"); }
+            }
+            undo.Clear();
+            if (replacement != null) { replacement.gameObject.SetActive(false); Object.Destroy(replacement.gameObject); }
+            if (assets == null) return;
+            foreach (var asset in assets)
+                if (asset != null) { owner.Owned.Remove(asset); Object.Destroy(asset); }
+            assets.Clear();
         }
 
         internal static void Reset() { Chains.Clear(); CollidersInUse.Clear(); CutOff.Clear(); }

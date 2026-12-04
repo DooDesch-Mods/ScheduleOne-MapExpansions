@@ -653,22 +653,26 @@ namespace MapExpansions.World
             if (areas.Count == 0) return;
             var scale = move.lossyScale;
             var boxes = areas.Select(a => new OrientedBox(move.MultiplyPoint3x4(a.center), move.rotation, Vector3.Scale(a.extents, scale))).ToArray();
+            var boxBounds = boxes.Select(box => WorldBounds(new Bounds(Vector3.zero, box.Half * 2f), Matrix4x4.TRS(box.Center, box.Rotation, Vector3.one))).ToArray();
             var reach = new int[boxes.Length];
-            int ownedBefore = b.Owned.Count, carved = 0, triangles = 0, batched = 0;
+            // Only the meshes made for this copy (independent meshes) are cut in place. Any other mesh can also be drawn by
+            // the original or by another copy, so the carver clones it.
+            var ownMeshes = new HashSet<IntPtr>(assets.Where(a => a != null).Select(a => a.Pointer));
+            int ownedBefore = b.Owned.Count, carved = 0, triangles = 0, batched = 0, meshless = 0, outside = 0;
             foreach (var mr in go.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (mr == null || !mr.enabled) continue;
                 if (mr.isPartOfStaticBatch) { batched++; continue; }
                 var filter = mr.GetComponent<MeshFilter>();
                 var mesh = filter != null ? filter.sharedMesh : null;
-                if (mesh != null)
-                {
-                    var world = WorldBounds(mesh.bounds, mr.transform.localToWorldMatrix);
-                    for (int i = 0; i < boxes.Length; i++)
-                        if (world.Intersects(WorldBounds(new Bounds(Vector3.zero, boxes[i].Half * 2f), Matrix4x4.TRS(boxes[i].Center, boxes[i].Rotation, Vector3.one))))
-                            reach[i]++;
-                }
-                var outcome = MeshCarver.CarveRenderer(mr, boxes, null, b, out int cut, mr.transform);
+                if (mesh == null) { meshless++; continue; }
+                // A part no cut box reaches keeps its mesh: the carver would clone it before it finds nothing to cut.
+                var world = WorldBounds(mesh.bounds, mr.transform.localToWorldMatrix);
+                bool hits = false;
+                for (int i = 0; i < boxes.Length; i++)
+                    if (world.Intersects(boxBounds[i])) { reach[i]++; hits = true; }
+                if (!hits) { outside++; continue; }
+                var outcome = MeshCarver.CarveRenderer(mr, boxes, null, b, out int cut, mr.transform, ownMeshes);
                 if (outcome == MeshCarver.Outcome.Failed)
                     Core.Log.Error($"copies: '{b.Id}' {owner} copy '{d.Id}': cutting '{mr.name}' failed; see the carver line above");
                 if (outcome != MeshCarver.Outcome.Carved) continue;
@@ -681,11 +685,13 @@ namespace MapExpansions.World
             for (int i = 0; i < areas.Count; i++)
                 if (reach[i] == 0)
                     Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': cut {i} ({areas[i].min} to {areas[i].max}) reaches no drawn part of the copy");
-            int colliders = go.GetComponentsInChildren<Collider>(true).Count(c => c != null && !c.isTrigger && boxes.Any(box => c.bounds.Intersects(
-                WorldBounds(new Bounds(Vector3.zero, box.Half * 2f), Matrix4x4.TRS(box.Center, box.Rotation, Vector3.one)))));
+            // The copy is still inactive here, and physics reports no bounds for an inactive collider; its shape gives them.
+            int colliders = go.GetComponentsInChildren<Collider>(true).Count(c => c != null && !c.isTrigger &&
+                                                                                 boxBounds.Any(box => SceneIndex.ColliderBounds(c).Intersects(box)));
             if (colliders > 0)
                 Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': {colliders} colliders reach into the cuts and stay whole");
-            Core.Log.Msg($"copies: '{b.Id}' {owner} copy '{d.Id}': {areas.Count} cuts took {triangles} triangles out of {carved} parts");
+            Core.Log.Msg($"copies: '{b.Id}' {owner} copy '{d.Id}': {areas.Count} cuts took {triangles} triangles out of {carved} parts; " +
+                         $"{outside} parts lie outside every cut, {meshless} parts have no mesh");
         }
 
         private static Bounds WorldBounds(Bounds local, Matrix4x4 toWorld)
