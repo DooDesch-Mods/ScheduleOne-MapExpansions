@@ -405,12 +405,13 @@ namespace MapExpansions.Source
                         if (look.Mugshot != null) KeepLoaded(look.Mugshot.texture);
                     }
                     KeepLoaded(data.Voice?.VoiceDatabase);
+                    NameCompat.ReadNames(data.BasicInfo, data.BasicInfo.HasLastName, out string firstName, out string lastName);
                     captured.Characters.Add(new SourceCharacter
                     {
                         ObjectName = npc.name,
                         Id = data.BasicInfo.ID,
-                        FirstName = data.BasicInfo.FirstName,
-                        LastName = data.BasicInfo.HasLastName ? data.BasicInfo.LastName : string.Empty,
+                        FirstName = firstName,
+                        LastName = lastName,
                         Mugshot = look?.Mugshot,
                         Data = dataObject,
                     });

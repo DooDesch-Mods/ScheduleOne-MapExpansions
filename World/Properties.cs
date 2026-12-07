@@ -13,6 +13,7 @@ using Il2CppScheduleOne.Misc;
 using Il2CppScheduleOne.Persistence;
 using Il2CppScheduleOne.Property;
 using MapExpansions.Lifecycle;
+using MapExpansions.Source;
 using MelonLoader;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -162,13 +163,13 @@ namespace MapExpansions.World
             var p = go.GetComponent<Property>();
             float templatePrice = p.Price;
             int templateCapacity = p.EmployeeCapacity;
-            p.propertyName = d.Name;
+            NameCompat.SetPropertyName(p, d.Name);
             p.propertyCode = d.Code;
             if (d.Price.HasValue) p.Price = d.Price.Value;
             if (d.EmployeeCapacity.HasValue) p.EmployeeCapacity = d.EmployeeCapacity.Value;
             p.OwnedByDefault = false;
             p.IsOwnedVariable = string.Empty;
-            p.AvailableInDemo = true;
+            NameCompat.SetAvailableInDemo(p, true);
             // Switches and toggleables are saved by index; the copy keeps those that came along, in their order.
             p.Switches = Inside(d, "switch", go, p.Switches);
             p.Toggleables = Inside(d, "toggleable", go, p.Toggleables);
