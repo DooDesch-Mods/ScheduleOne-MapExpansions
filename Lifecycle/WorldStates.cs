@@ -485,9 +485,10 @@ namespace MapExpansions.Lifecycle
                 string signature = WorldStateSignatures.OfHold(rule);
                 if (!wanted.Contains(signature)) continue;
                 var held = ObjectRules.Held(previous.Expansion.Id, rule);
-                // A cut that ran first switched the target off, so the rule only counts it. When that cut goes, it switches
-                // the target on again; the rule has to switch it off in the next state.
-                var underDropped = held.FirstOrDefault(h => dropped.Any(lease => lease.Holds(h.Key)));
+                // A cut that ran first switched the target off, so the rule only counts it (it does not hold it off itself).
+                // When that cut goes, it switches the target on again; the rule has to switch it off in the next state. A
+                // target the rule switched off before the cut stays off when the cut goes, so the rule keeps it.
+                var underDropped = held.FirstOrDefault(h => !ObjectRules.HoldsOff(h.Key) && dropped.Any(lease => lease.Holds(h.Key)));
                 if (underDropped.Key != IntPtr.Zero)
                 {
                     Core.Log.Msg($"world state: '{previous.Expansion.Id}' rule '{rule.Key}' is applied again: a cut that goes with '{previous.State.Id}' holds " +

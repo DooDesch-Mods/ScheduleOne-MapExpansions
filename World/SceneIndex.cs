@@ -23,8 +23,9 @@ namespace MapExpansions.World
         /// Where each renderer, collider and light of one part stood when it was first read, as plain boxes. A rule with
         /// an area asks only the objects whose box then lay within <see cref="Margin"/> of the area for their live bounds,
         /// so a state change does not read the bounds of the whole map again. An object without bounds then (inactive) is
-        /// always asked, and so is one below a non-kinematic rigidbody. Any other object that moved further than the margin
-        /// since then is not found by its new place.
+        /// always asked. An object below a non-kinematic rigidbody (bins, carts) can be pushed anywhere, so its box follows
+        /// its body: each state change reads the body positions once and moves the boxes of the bodies that moved. Any
+        /// other object that moved further than the margin since then is not found by its new place.
         /// </summary>
         public sealed class AreaSnapshot
         {
@@ -48,6 +49,13 @@ namespace MapExpansions.World
 
                 public static Box At(Vector3 p) => new Box { MinX = p.x, MinY = p.y, MinZ = p.z, MaxX = p.x, MaxY = p.y, MaxZ = p.z, Known = true };
 
+                /// <summary>A cube of half size <paramref name="r"/> around <paramref name="p"/>.</summary>
+                public static Box Around(Vector3 p, float r) => new Box { MinX = p.x - r, MinY = p.y - r, MinZ = p.z - r, MaxX = p.x + r, MaxY = p.y + r, MaxZ = p.z + r, Known = true };
+
+                public Vector3 Center => new((MinX + MaxX) * 0.5f, (MinY + MaxY) * 0.5f, (MinZ + MaxZ) * 0.5f);
+
+                public float HalfDiagonal => new Vector3(MaxX - MinX, MaxY - MinY, MaxZ - MinZ).magnitude * 0.5f;
+
                 /// <summary>Whether a box read then may touch the area now: unknown boxes always may.</summary>
                 public bool MayTouch(in Box area) =>
                     !Known || (MinX <= area.MaxX + Margin && MaxX >= area.MinX - Margin &&
@@ -63,17 +71,30 @@ namespace MapExpansions.World
             private readonly Dictionary<IntPtr, List<int>> _colliderOwners = new();
             private int _unknown, _moving;
 
+            /// <summary>
+            /// A non-kinematic rigidbody and the entries below it, each with the radius around the body's position that
+            /// held its box when it was read; a box of that radius around the body's new position holds it after any push
+            /// or turn.
+            /// </summary>
+            private sealed class MovingBody
+            {
+                internal Rigidbody Body;
+                internal Vector3 At;
+                internal readonly List<(bool Collider, int Index, float Radius)> Entries = new();
+            }
+
+            private readonly List<MovingBody> _bodies = new();
+
             public AreaSnapshot(Part part)
             {
                 _part = part;
-                // Props on a moving body (bins, carts) can be pushed anywhere after the snapshot, so their boxes count as
-                // unknown and are always read live.
                 var moving = MovingParts();
+                var byBody = new Dictionary<IntPtr, MovingBody>();
                 foreach (var r in part.Renderers)
                 {
                     if (r == null) continue;
                     var entry = (r, r.transform.Pointer, Box.Of(r.bounds));
-                    if (moving.Contains(r.Pointer)) { entry.Item3.Known = false; _moving++; }
+                    if (moving.TryGetValue(r.Pointer, out var body)) { Follow(byBody, body, false, _renderers.Count, ref entry.Item3); _moving++; }
                     if (!entry.Item3.Known) _unknown++;
                     Group(_rendererOwners, entry.Pointer, _renderers.Count);
                     _renderers.Add(entry);
@@ -82,25 +103,87 @@ namespace MapExpansions.World
                 {
                     if (c == null) continue;
                     var entry = (c, c.transform.Pointer, Box.Of(ColliderBounds(c)));
-                    if (moving.Contains(c.Pointer)) { entry.Item3.Known = false; _moving++; }
+                    if (moving.TryGetValue(c.Pointer, out var body)) { Follow(byBody, body, true, _colliders.Count, ref entry.Item3); _moving++; }
                     if (!entry.Item3.Known) _unknown++;
                     Group(_colliderOwners, entry.Pointer, _colliders.Count);
                     _colliders.Add(entry);
                 }
                 foreach (var l in part.Lights) if (l != null) _lights.Add((l, l.transform.Pointer, Box.At(l.transform.position)));
+                _bodies.AddRange(byBody.Values);
             }
 
-            /// <summary>The renderers and colliders below a non-kinematic rigidbody, in every loaded scene.</summary>
-            private static HashSet<IntPtr> MovingParts()
+            // Ties an entry's box to its body. An entry without bounds, or below more than one moving body, is read live.
+            private static void Follow(Dictionary<IntPtr, MovingBody> byBody, Rigidbody body, bool collider, int index, ref Box box)
             {
-                var parts = new HashSet<IntPtr>();
+                if (body == null || !box.Known)
+                {
+                    box.Known = false;
+                    return;
+                }
+                if (!byBody.TryGetValue(body.Pointer, out var mb)) byBody[body.Pointer] = mb = new MovingBody { Body = body, At = body.position };
+                float radius = Vector3.Distance(mb.At, box.Center) + box.HalfDiagonal;
+                mb.Entries.Add((collider, index, radius));
+                box = Box.Around(mb.At, radius);
+            }
+
+            /// <summary>
+            /// The renderers and colliders below a non-kinematic rigidbody, in every loaded scene, with that body; null for
+            /// one below more than one such body.
+            /// </summary>
+            private static Dictionary<IntPtr, Rigidbody> MovingParts()
+            {
+                var parts = new Dictionary<IntPtr, Rigidbody>();
+                void Add(Component part, Rigidbody body)
+                {
+                    if (part == null) return;
+                    parts[part.Pointer] = parts.TryGetValue(part.Pointer, out var other) && (other == null || other.Pointer != body.Pointer) ? null : body;
+                }
                 foreach (var body in UnityEngine.Object.FindObjectsOfType<Rigidbody>(true))
                 {
                     if (body == null || body.isKinematic) continue;
-                    foreach (var r in body.GetComponentsInChildren<Renderer>(true)) if (r != null) parts.Add(r.Pointer);
-                    foreach (var c in body.GetComponentsInChildren<Collider>(true)) if (c != null) parts.Add(c.Pointer);
+                    foreach (var r in body.GetComponentsInChildren<Renderer>(true)) Add(r, body);
+                    foreach (var c in body.GetComponentsInChildren<Collider>(true)) Add(c, body);
                 }
                 return parts;
+            }
+
+            /// <summary>
+            /// Moves the boxes of the entries below moving bodies to where their bodies stand now, with one position read per
+            /// body. Called once per state change; nothing moves the bodies while its rules run.
+            /// </summary>
+            public void RefreshMoving()
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                int moved = 0, gone = 0;
+                for (int b = _bodies.Count - 1; b >= 0; b--)
+                {
+                    var mb = _bodies[b];
+                    if (mb.Body == null)
+                    {
+                        // The body went; its entries are read live from now on, and a destroyed one is skipped there.
+                        foreach (var (collider, index, _) in mb.Entries) Forget(collider, index);
+                        _bodies.RemoveAt(b);
+                        gone++;
+                        continue;
+                    }
+                    var at = mb.Body.position;
+                    if ((at - mb.At).sqrMagnitude < 1e-6f) continue;
+                    mb.At = at;
+                    moved++;
+                    foreach (var (collider, index, radius) in mb.Entries)
+                    {
+                        if (collider) { var e = _colliders[index]; _colliders[index] = (e.Item, e.Owner, Box.Around(at, radius)); }
+                        else { var e = _renderers[index]; _renderers[index] = (e.Item, e.Owner, Box.Around(at, radius)); }
+                    }
+                }
+                Core.Log.Msg($"scene index: {_bodies.Count} moving bodies, {moved} moved since the boxes were read{(gone > 0 ? $", {gone} gone and read live" : "")}; boxes moved in {clock.ElapsedMilliseconds} ms");
+            }
+
+            private void Forget(bool collider, int index)
+            {
+                if (collider) { var e = _colliders[index]; if (!e.Box.Known) return; e.Box.Known = false; _colliders[index] = e; }
+                else { var e = _renderers[index]; if (!e.Box.Known) return; e.Box.Known = false; _renderers[index] = e; }
+                _unknown++;
             }
 
             private static void Group(Dictionary<IntPtr, List<int>> owners, IntPtr owner, int at)
@@ -111,7 +194,7 @@ namespace MapExpansions.World
 
             public int Count => _renderers.Count + _colliders.Count;
 
-            public string Describe() => $"{_renderers.Count} renderers, {_colliders.Count} colliders, {_lights.Count} lights, {_unknown} read live ({_moving} on moving bodies)";
+            public string Describe() => $"{_renderers.Count} renderers, {_colliders.Count} colliders, {_lights.Count} lights, {_unknown} read live, {_moving} on {_bodies.Count} moving bodies";
 
             /// <summary>The part's objects a rule with this area can select; terrains are few and stay in.</summary>
             public Part Near(Bounds area)
@@ -175,10 +258,17 @@ namespace MapExpansions.World
         public readonly Part Main = new();
         private AreaSnapshot _mainSnapshot;
 
-        /// <summary>The main world's boxes for rules with an area, read on the first state change after the build.</summary>
+        /// <summary>
+        /// The main world's boxes for rules with an area, read on the first state change after the build; on each later
+        /// state change the boxes of moved bodies follow them.
+        /// </summary>
         public AreaSnapshot MainSnapshot()
         {
-            if (_mainSnapshot != null) return _mainSnapshot;
+            if (_mainSnapshot != null)
+            {
+                _mainSnapshot.RefreshMoving();
+                return _mainSnapshot;
+            }
             var clock = System.Diagnostics.Stopwatch.StartNew();
             _mainSnapshot = new AreaSnapshot(Main);
             Core.Log.Msg($"scene index: main-world boxes read for {_mainSnapshot.Describe()} in {clock.ElapsedMilliseconds} ms");
