@@ -30,6 +30,8 @@ namespace MapExpansions.Debug
     /// mxcover [sound on|off|enclosures] weather cover at the camera and its sound; sound off compares the unmuffled
     ///                                 rain, enclosures lists the game's enclosure boxes nearby
     /// mxcover log on|off              log every roof change of the camera, or only the first of each kind (default)
+    /// mxcover mask x z                the game's rain mask and its CPU copy at x, z, and the world states written into it
+    /// mxcover mask off|on             the game's baked rain mask only, or with the world states' roofs (default)
     /// mxcover audio                   every audio zone and the colliders it cached, destroyed ones named
     /// mxcoplanar x1 y1 z1 x2 y2 z2 [filter] surfaces in one plane that overlap and flicker against each other; a filter
     ///                                    ("a|b") also lists the vanilla pairs among its renderers
@@ -162,6 +164,8 @@ namespace MapExpansions.Debug
                         break;
                     case "mxcover" when parts.Length > 1 && parts[1] == "enclosures": Enclosures(); break;
                     case "mxcover" when parts.Length > 1 && parts[1] == "audio": AudioZones(); break;
+                    case "mxcover" when parts.Length == 3 && parts[1] == "mask": World.RainMask.SetEnabled(parts[2] == "on"); break;
+                    case "mxcover" when parts.Length > 3 && parts[1] == "mask": Core.Log.Msg(World.RainMask.Describe(F(parts[2]), F(parts[3]))); break;
                     case "mxcoplanar" when parts.Length > 6: Coplanar(V(parts, 1), V(parts, 4), parts.Length > 7 ? parts[7] : ""); break;
                     case "mxtangents" when parts.Length > 6: Tangents(V(parts, 1), V(parts, 4)); break;
                     case "mxgrid" when parts.Length > 4 && parts[2] == "at": GridAt(parts[1], V(parts, 3)); break;
