@@ -16,7 +16,9 @@ namespace MapExpansions.World
     /// around the camera and only read the baked mask, so while the camera stands under cover in an expansion, or in a
     /// tunnel, their renderers are off; they come back when it leaves. The weather's sound muffles itself inside the
     /// game's own enclosure volumes only, which an expansion has none of; under cover there its enclosure blend rises
-    /// the same way, so the rain sounds as it does inside a vanilla building.
+    /// the same way, so the rain sounds as it does inside a vanilla building. The roofs of world states inside the mask
+    /// are also written into the mask itself (<see cref="RainMask"/>), so their rain stops at the roof when seen from
+    /// outside the state's area; the camera-hide stays as the fallback when that write fails.
     /// </summary>
     internal static class WeatherCover
     {
@@ -112,12 +114,14 @@ namespace MapExpansions.World
             RemoveState(owner, quiet: true);
             var rect = Rect.MinMaxRect(volume.min.x, volume.min.z, volume.max.x, volume.max.z);
             StateAreas.Add((owner, rect));
+            RainMask.Add(owner, rect);
             Core.Log.Msg($"weather cover: {owner} covers x {rect.xMin:0}..{rect.xMax:0}, z {rect.yMin:0}..{rect.yMax:0}");
         }
 
         public static void RemoveState(string owner, bool quiet = false)
         {
             int removed = StateAreas.RemoveAll(a => a.owner == owner);
+            if (!quiet) RainMask.Remove(owner, restore: true);
             if (removed > 0 && !quiet) Core.Log.Msg($"weather cover: {owner} area gone");
             if (removed > 0 && StateAreas.Count == 0 && Areas.Count == 0) ShowEffects("world state cover gone");
         }
@@ -137,6 +141,7 @@ namespace MapExpansions.World
         {
             ShowEffects("teardown");
             WeatherReach.Reset();
+            RainMask.Clear();
             if (Areas.Count + StateAreas.Count > 0) Core.Log.Msg($"weather cover: teardown, {Areas.Count} areas and {StateAreas.Count} world state areas gone; {_covered} of {_queries} cover queries were under a roof, {_changes} roof changes of the camera");
             Areas.Clear();
             StateAreas.Clear();
@@ -171,6 +176,7 @@ namespace MapExpansions.World
 
         public static void Tick()
         {
+            RainMask.Tick();
             if (Areas.Count == 0 && StateAreas.Count == 0)
             {
                 _soundBlend = 0f;

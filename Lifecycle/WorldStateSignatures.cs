@@ -50,6 +50,14 @@ namespace MapExpansions.Lifecycle
             r.Key, r.Side.ToString(), r.Name, r.Parent, r.Effect.ToString(), B(r.Area), Join(r.Openings.Select(B)),
         });
 
+        /// <summary>The fields a hiding rule reads; equal signatures hold the same objects off.</summary>
+        internal static string OfHold(ObjectRule r) => Join(new[]
+        {
+            r.Key, r.Side.ToString(), r.Name, r.Parent, r.Effect.ToString(), B(r.Area), Join(r.Openings.Select(B)),
+            r.Bottom.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            r.TopShift.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+        });
+
         /// <summary>The copies whose blocks carry surfaces of this extension.</summary>
         internal static IReadOnlyCollection<string> Carriers(PropertyExtensionDefinition e) =>
             e.Surfaces.Where(s => !string.IsNullOrEmpty(s.CopyId)).Select(s => s.CopyId).Distinct(StringComparer.Ordinal).ToList();

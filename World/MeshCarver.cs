@@ -35,7 +35,11 @@ namespace MapExpansions.World
         /// Cuts a renderer's triangles that intersect any of the boxes. A static batch keeps its combined mesh: only the
         /// renderer's own index range is rewritten. A mesh that other renderers share is cloned first.
         /// </summary>
-        public static Outcome CarveRenderer(MeshRenderer mr, IReadOnlyList<OrientedBox> boxes, SceneIndex index, BuiltExpansion owner, out int cut, Transform patchParent = null)
+        /// <param name="ownMeshes">Without a scene index: the meshes made for this renderer's object alone, which are cut in
+        /// place. Every other mesh may also be drawn elsewhere (a clone an earlier rule gave a main-world renderer that the
+        /// copy was taken from), so it is cloned first.</param>
+        public static Outcome CarveRenderer(MeshRenderer mr, IReadOnlyList<OrientedBox> boxes, SceneIndex index, BuiltExpansion owner, out int cut, Transform patchParent = null,
+                                            ISet<IntPtr> ownMeshes = null)
         {
             cut = 0;
             var mf = mr.GetComponent<MeshFilter>();
@@ -61,11 +65,11 @@ namespace MapExpansions.World
                     return Outcome.Failed;
                 }
 
-                // Without a scene index (a fresh copy) every mesh the build does not own is the original's.
+                // Without a scene index only the meshes the caller made for this object are its own.
                 int users = 0;
                 bool shared = index != null
                     ? index.MeshUsers.TryGetValue(mesh.Pointer, out users) && users > 1
-                    : !owner.Owned.Any(o => o != null && o.Pointer == mesh.Pointer);
+                    : ownMeshes == null || !ownMeshes.Contains(mesh.Pointer);
                 if (!batched && shared)
                 {
                     Mesh clone;
