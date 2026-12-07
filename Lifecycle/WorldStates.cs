@@ -624,7 +624,7 @@ namespace MapExpansions.Lifecycle
                 }
                 if (r.Effect == ObjectEffect.CutHoles)
                 {
-                    result.Holes.Add(StateHoles.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'"));
+                    StateHoles.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'", result.Holes);
                     return;
                 }
                 if (r.Effect == ObjectEffect.Paint)

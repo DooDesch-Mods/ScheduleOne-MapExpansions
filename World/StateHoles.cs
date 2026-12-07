@@ -58,8 +58,12 @@ namespace MapExpansions.World
             }
         }
 
-        /// <summary>Opens the cells of every main terrain the rule's name selects whose ground lies in the rule's area.</summary>
-        internal static Lease Apply(BuiltExpansion b, SceneIndex index, ObjectRule rule, string owner)
+        /// <summary>
+        /// Opens the cells of every main terrain the rule's name selects whose ground lies in the rule's area. The lease
+        /// goes into <paramref name="into"/> before its write is checked, so the state's removal closes what stays open
+        /// when the write fails and closing the written cells fails too.
+        /// </summary>
+        internal static Lease Apply(BuiltExpansion b, SceneIndex index, ObjectRule rule, string owner, List<Lease> into)
         {
             if (index == null || rule.Area.size == Vector3.zero) throw new InvalidOperationException($"{owner}: cutting holes needs a scene index and an area");
             var part = index.Of(WorldSide.Main, b) ?? throw new InvalidOperationException($"{owner}: cutting holes has no main-world index");
@@ -88,17 +92,24 @@ namespace MapExpansions.World
             if (total == 0) Core.Log.Warning($"terrain holes: {owner}: the area holds no ground; no cell was opened");
             mask.Apply();
             Active.Add(lease);
+            into.Add(lease);
             var failed = lease.Opened.Where(o => o.Cells.Count > 0 && !mask.Written(o.Terrain)).Select(o => o.Name).ToList();
-            if (failed.Count > 0)
+            if (failed.Count == 0) return lease;
+            // The unwritten terrains' cells never opened.
+            lease.Opened.RemoveAll(o => o.Cells.Count > 0 && !mask.Written(o.Terrain));
+            string names = string.Join(", ", failed.Select(n => $"'{n}'"));
+            if (Il2CppFishNet.InstanceFinder.IsClient && !Il2CppFishNet.InstanceFinder.IsServer)
             {
-                // The state would stand without its opening. The cells of the terrains that were written close again, and
-                // the transition fails, so the state rolls back.
-                lease.Opened.RemoveAll(o => o.Cells.Count > 0 && !mask.Written(o.Terrain));
-                try { lease.Dispose(); }
-                catch (Exception e) { Core.Log.Error($"terrain holes: {owner}: closing the written cells after the failed write failed: {e.Message}"); }
-                throw new InvalidOperationException($"{owner}: writing the terrain holes of {string.Join(", ", failed.Select(n => $"'{n}'"))} failed");
+                // The host decides the world state; a client that rolled back would not acknowledge it and be kicked.
+                Core.Log.Error($"terrain holes: {owner}: writing the holes of {names} failed on this client; the state stands without them until the next transition");
+                return lease;
             }
-            return lease;
+            // The state would stand without its opening. The cells of the terrains that were written close again, and
+            // the transition fails, so the state rolls back. Cells that do not close stay in the lease, which the state's
+            // removal disposes again.
+            try { lease.Dispose(); }
+            catch (Exception e) { Core.Log.Error($"terrain holes: {owner}: closing the written cells after the failed write failed; the state's removal tries again: {e}"); }
+            throw new InvalidOperationException($"{owner}: writing the terrain holes of {names} failed");
         }
 
         /// <summary>Before the world goes: closes every open lease, so cloned terrain data that outlives the scene stays whole.</summary>
@@ -108,7 +119,7 @@ namespace MapExpansions.World
             {
                 var lease = Active[i];
                 try { lease.Dispose(); }
-                catch (Exception e) { Core.Log.Warning(e.Message); }
+                catch (Exception e) { Core.Log.Error($"terrain holes: closing the cells of {lease.Owner} before the world goes failed; the cloned terrain keeps them open: {e}"); }
             }
             Active.Clear();
         }
