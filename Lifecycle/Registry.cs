@@ -15,13 +15,14 @@ namespace MapExpansions.Lifecycle
         {
             public ExpansionDefinition Definition;
             public ExpansionState State;
+            public System.Reflection.Assembly Owner;
         }
 
         private static readonly List<Entry> Entries = new();
 
         public static IReadOnlyList<string> Ids => Entries.Select(e => e.Definition.Id).ToList();
 
-        public static bool Register(ExpansionDefinition def)
+        public static bool Register(ExpansionDefinition def, System.Reflection.Assembly owner = null)
         {
             if (def == null)
             {
@@ -38,9 +39,9 @@ namespace MapExpansions.Lifecycle
                 Core.Log.Error($"register: id '{def.Id}' is already registered; the second definition is ignored");
                 return false;
             }
-            var entry = new Entry { Definition = def, State = ExpansionState.Registered };
+            var entry = new Entry { Definition = def, State = ExpansionState.Registered, Owner = owner };
             Entries.Add(entry);
-            Core.Log.Msg($"register: '{def.Id}' ({def.DisplayName}) version {def.Version} from {System.Reflection.Assembly.GetCallingAssembly().GetName().Name}");
+            Core.Log.Msg($"register: '{def.Id}' ({def.DisplayName}) version {def.Version} from {owner?.GetName().Name}");
             Validate(entry);
             _hasWorldStates = null;
             return entry.State != ExpansionState.Rejected;
@@ -53,6 +54,9 @@ namespace MapExpansions.Lifecycle
 
         public static ExpansionState GetState(string id) =>
             Entries.FirstOrDefault(e => e.Definition.Id == id)?.State ?? ExpansionState.Rejected;
+
+        /// <summary>The mod that registered the expansion; its language tables translate the texts it handed over.</summary>
+        public static System.Reflection.Assembly OwnerOf(string id) => Entries.FirstOrDefault(e => e.Definition.Id == id)?.Owner;
 
         public static ExpansionDefinition GetDefinition(string id) => Entries.FirstOrDefault(e => e.Definition.Id == id)?.Definition;
 

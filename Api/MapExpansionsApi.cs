@@ -99,7 +99,7 @@ namespace MapExpansions
         /// opened are checked but only built from the next game start on.
         /// </summary>
         /// <returns>False when the id is taken, the definition is null or its check rejected it; the log names the reason.</returns>
-        public static bool Register(ExpansionDefinition definition) => Registry.Register(definition);
+        public static bool Register(ExpansionDefinition definition) => Registry.Register(definition, System.Reflection.Assembly.GetCallingAssembly());
 
         /// <summary>
         /// Selects a named local state, or null for dormant. Before world creation this caches the selection;

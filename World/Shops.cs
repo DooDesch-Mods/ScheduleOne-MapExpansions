@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using Il2CppScheduleOne.Dialogue;
 using Il2CppScheduleOne.Misc;
 using Il2CppScheduleOne.Doors;
@@ -432,7 +433,7 @@ namespace MapExpansions.World
             }
             var choice = new DialogueController.DialogueChoice
             {
-                ChoiceText = string.IsNullOrEmpty(s.Def.ChoiceText) ? DefaultText(s.Def.Kind) : s.Def.ChoiceText,
+                ChoiceText = string.IsNullOrEmpty(s.Def.ChoiceText) ? DefaultText(s.Def.Kind) : L10n.TFor(Registry.OwnerOf(s.Expansion), s.Def.ChoiceText),
                 Enabled = false,
                 ShowWorldspaceDialogue = true,
             };
@@ -493,9 +494,9 @@ namespace MapExpansions.World
 
         private static string DefaultText(ShopKind kind) => kind switch
         {
-            ShopKind.PawnShop => "I'd like to pawn something",
-            ShopKind.Barbershop => "I'd like a hair cut",
-            _ => "I'd like to purchase something",
+            ShopKind.PawnShop => L10n.T("I'd like to pawn something"),
+            ShopKind.Barbershop => L10n.T("I'd like a hair cut"),
+            _ => L10n.T("I'd like to purchase something"),
         };
 
         private static void OpenScreen(Shop s)
