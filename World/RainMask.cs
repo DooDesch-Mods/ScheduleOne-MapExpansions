@@ -1,4 +1,5 @@
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Weather;
 using UnityEngine;
@@ -14,10 +15,11 @@ namespace MapExpansions.World
     /// vanilla room next to it or from the street the rain falls inside the new rooms.
     /// <para>
     /// Per state, a ray from above per mask texel over the state's cover rectangle finds the highest roof; the mask
-    /// keeps its own value where it is higher or where no ray hits, and keeps its second channel. The game re-copies the
-    /// baked map whenever a camp modification toggles (<c>UpdateMaskMap</c>) and once at load, so every live write is
-    /// applied again after each copy. Under IL2CPP native callers can bypass a Harmony hook, so a written texel is also
-    /// read back a few times after each write and the writes are applied again when it lost its value.
+    /// keeps its own value where it is higher or where no ray hits, and keeps its second channel. The rays of one state
+    /// are spread over frames. The game re-copies the baked map whenever a camp modification toggles
+    /// (<c>UpdateMaskMap</c>) and once at load, so every live write is applied again after each copy. Under IL2CPP
+    /// native callers can bypass a Harmony hook, so a written texel is also read back a few times after each write and
+    /// the writes are applied again when it lost its value.
     /// </para>
     /// </summary>
     internal static class RainMask
@@ -28,8 +30,14 @@ namespace MapExpansions.World
         /// <summary>A state larger than this many texels (128 m square) is left to the camera-hide.</summary>
         private const int MaxTexels = 512 * 512;
 
+        /// <summary>Rays cast per frame while a state is measured; whole rows, at least one.</summary>
+        private const int RaysPerFrame = 4096;
+
         /// <summary>Seconds after a write at which one written texel is read back to catch a copy no hook saw.</summary>
         private static readonly float[] VerifyDelays = { 2f, 10f, 30f };
+
+        /// <summary>Seconds a CPU copy refresh waits for a running conversion before it starts anyway.</summary>
+        private const float ConversionWaitLimit = 10f;
 
         private static readonly int RoofMask = LayerMask.GetMask("Default", "Terrain");
 
@@ -42,6 +50,10 @@ namespace MapExpansions.World
 
             /// <summary>Normalised roof height per texel, row by row from the rectangle's lower left; NaN where no ray hit.</summary>
             internal float[] Heights;
+            /// <summary>Rows of <see cref="Heights"/> cast so far.</summary>
+            internal int MeasuredRows;
+            internal int Hits;
+            internal int MeasureFrames;
 
             /// <summary>A texel this patch raised and the value it wrote there; x is -1 when it raised none.</summary>
             internal Vector2Int Probe = new(-1, -1);
@@ -50,6 +62,8 @@ namespace MapExpansions.World
             internal bool Written;
             internal bool Failed;
             internal bool Skipped;
+
+            internal bool Measured => Heights != null && MeasuredRows >= Texels.height;
         }
 
         private static readonly List<StatePatch> Patches = new();
@@ -59,6 +73,12 @@ namespace MapExpansions.World
         private static int _hookCalls;
         private static int _reapplies;
         private static string _waitReported;
+
+        /// <summary>Why the game's CPU copy of the mask is due for a refresh; empty while none is due.</summary>
+        private static readonly List<string> CpuRefreshReasons = new();
+        private static float _cpuWaitSince = -1f;
+        private static string _cpuWaitReported;
+        private static int _cpuRefreshes;
 
         /// <summary>Starts writing the roofs over <paramref name="area"/> from the next frames on, once the state's colliders are live.</summary>
         internal static void Add(string owner, Rect area)
@@ -75,17 +95,25 @@ namespace MapExpansions.World
 
         /// <summary>
         /// Drops a state's write. With <paramref name="restore"/>, the game copies its baked map back over the mask and the
-        /// remaining states are written again, so the removed roofs leave the mask.
+        /// remaining states are written again, so the removed roofs leave the mask. Remaining states whose rectangle
+        /// overlaps the removed one measured its roofs too; they measure again once its geometry is gone.
         /// </summary>
         internal static void Remove(string owner, bool restore)
         {
             int index = Patches.FindIndex(p => p.Owner == owner);
-            if (index < 0) return;
-            bool written = Patches[index].Written;
-            Patches.RemoveAt(index);
-            if (!written)
+            if (index < 0)
             {
-                Core.Log.Msg($"rain mask: {owner} removed before its roofs were written; the mask stays as it is");
+                // Add clears the owner's old write first; only a real removal is worth a line.
+                if (restore) Core.Log.Msg($"rain mask: {owner} removed; it had no write in the mask");
+                return;
+            }
+            var gone = Patches[index];
+            bool written = gone.Written;
+            Patches.RemoveAt(index);
+            int stale = restore ? MeasureAgainAfter(gone) : 0;
+            if (!written && stale == 0)
+            {
+                Core.Log.Msg($"rain mask: {owner} removed before its roofs were written{(gone.Skipped ? " (it lies outside the mask or is too large)" : "")}; the mask stays as it is");
                 return;
             }
             if (!restore)
@@ -109,8 +137,8 @@ namespace MapExpansions.World
                     Core.Log.Warning($"rain mask: the UpdateMaskMap hook did not fire on the restore for {owner}; writing the remaining {Patches.Count} states directly");
                     WriteAll(mc, "restore without hook");
                 }
-                Core.Log.Msg($"rain mask: {owner} removed; baked mask copied back, {Patches.Count(p => p.Written)} remaining states written again");
-                RefreshCpuCopy(mc);
+                Core.Log.Msg($"rain mask: {owner} removed; baked mask copied back, {Patches.Count(p => p.Written)} remaining states written again, {stale} measured again");
+                RequestCpuRefresh($"{owner} removed");
             }
             catch (Exception e)
             {
@@ -118,11 +146,37 @@ namespace MapExpansions.World
             }
         }
 
+        /// <summary>
+        /// Marks every patch whose rectangle overlaps <paramref name="gone"/> to be measured again. Its heights were cast
+        /// while the removed state stood, so they hold that state's roofs where the rectangles overlap. The new rays wait
+        /// two frames, until the removed state's objects are destroyed.
+        /// </summary>
+        private static int MeasureAgainAfter(StatePatch gone)
+        {
+            int marked = 0;
+            foreach (var p in Patches)
+            {
+                if (p.Heights == null || !p.Area.Overlaps(gone.Area)) continue;
+                p.Heights = null;
+                p.MeasuredRows = 0;
+                p.Probe = new Vector2Int(-1, -1);
+                p.Written = false;
+                p.AddedFrame = Time.frameCount;
+                marked++;
+                Core.Log.Msg($"rain mask: {p.Owner} overlaps {gone.Owner}; measured again once that state's geometry is gone");
+            }
+            return marked;
+        }
+
         internal static void Clear()
         {
             if (Patches.Count > 0) Core.Log.Msg($"rain mask: teardown, {Patches.Count} state writes dropped; the game copies its baked mask on the next load");
+            if (CpuRefreshReasons.Count > 0) Core.Log.Msg($"rain mask: teardown, the CPU copy refresh for {string.Join(", ", CpuRefreshReasons)} is dropped");
             Patches.Clear();
             VerifyTimes.Clear();
+            CpuRefreshReasons.Clear();
+            _cpuWaitSince = -1f;
+            _cpuWaitReported = null;
         }
 
         /// <summary>Off only for a dev comparison against the game's baked mask; toggled with <c>mxcover mask off|on</c>, which logs it.</summary>
@@ -143,12 +197,13 @@ namespace MapExpansions.World
                 WriteAll(mc, "dev on");
             }
             else mc.UpdateMaskMap();
-            RefreshCpuCopy(mc);
+            RequestCpuRefresh(on ? "dev on" : "dev off");
             Core.Log.Msg($"[dev] mxcover mask: state roofs in the rain mask {(on ? "on" : "off, the game's baked mask only")}");
         }
 
         internal static void Tick()
         {
+            RefreshCpuCopyWhenFree();
             if (Patches.Count == 0 || !_enabled) return;
             bool due = false;
             foreach (var p in Patches)
@@ -185,18 +240,27 @@ namespace MapExpansions.World
             return mc;
         }
 
-        /// <summary>Writes every live state that is not written yet.</summary>
+        /// <summary>
+        /// Writes every live state that is not written yet. A state still to be measured casts one frame's share of its
+        /// rays; only one state measures per frame.
+        /// </summary>
         private static void WriteAll(MaskController mc, string reason)
         {
             int written = 0;
+            bool measuring = false;
             foreach (var p in Patches)
             {
                 if (p.Written || p.Failed || p.Skipped) continue;
-                if (p.Heights == null && Time.frameCount <= p.AddedFrame + 1) continue;
+                if (!p.Measured)
+                {
+                    if (Time.frameCount <= p.AddedFrame + 1 || measuring) continue;
+                    measuring = true;
+                    if (!Measure(mc, p)) continue;
+                }
                 if (Write(mc, p, reason)) written++;
             }
             if (written == 0) return;
-            RefreshCpuCopy(mc);
+            RequestCpuRefresh(reason);
             float now = Time.unscaledTime;
             VerifyTimes.Clear();
             foreach (var d in VerifyDelays) VerifyTimes.Add(now + d);
@@ -207,7 +271,6 @@ namespace MapExpansions.World
             var mask = mc._maskRenderTexture;
             try
             {
-                if (p.Heights == null && !Measure(mc, mask, p)) return false;
                 var t = p.Texels;
                 var read = ReadRegion(mask, t);
                 int raised = 0;
@@ -256,53 +319,78 @@ namespace MapExpansions.World
             }
         }
 
-        /// <summary>Casts one ray per texel of the state's rectangle and keeps the normalised roof heights.</summary>
-        private static bool Measure(MaskController mc, RenderTexture mask, StatePatch p)
+        /// <summary>
+        /// Casts the next rows of rays over the state's rectangle, one per texel, and keeps the normalised roof heights.
+        /// True once every row is cast; false while rows are left, and when the state is skipped or failed.
+        /// </summary>
+        private static bool Measure(MaskController mc, StatePatch p)
         {
+            var mask = mc._maskRenderTexture;
             float world = mc.WorldSize;
             int resX = mask.width, resY = mask.height;
-            int x0 = Mathf.FloorToInt((p.Area.xMin + world / 2f) / world * resX);
-            int x1 = Mathf.FloorToInt((p.Area.xMax + world / 2f) / world * resX);
-            int y0 = Mathf.FloorToInt((p.Area.yMin + world / 2f) / world * resY);
-            int y1 = Mathf.FloorToInt((p.Area.yMax + world / 2f) / world * resY);
-            if (x1 < 0 || y1 < 0 || x0 >= resX || y0 >= resY)
+            try
             {
-                p.Skipped = true;
-                Core.Log.Msg($"rain mask: {p.Owner} lies outside the game's {world:0} m rain mask; its rain is hidden only around the camera");
-                return false;
-            }
-            x0 = Mathf.Clamp(x0, 0, resX - 1); x1 = Mathf.Clamp(x1, 0, resX - 1);
-            y0 = Mathf.Clamp(y0, 0, resY - 1); y1 = Mathf.Clamp(y1, 0, resY - 1);
-            int w = x1 - x0 + 1, h = y1 - y0 + 1;
-            if (w * h > MaxTexels)
-            {
-                p.Skipped = true;
-                Core.Log.Warning($"rain mask: {p.Owner} spans {w}x{h} texels, more than {MaxTexels}; it is not written and its rain is hidden only around the camera");
-                return false;
-            }
-            p.Texels = new RectInt(x0, y0, w, h);
-            p.Heights = new float[w * h];
-            var range = mc.MinMaxHeight;
-            int hits = 0;
-            for (int j = 0; j < h; j++)
-            for (int i = 0; i < w; i++)
-            {
-                float x = (x0 + i + 0.5f) / resX * world - world / 2f;
-                float z = (y0 + j + 0.5f) / resY * world - world / 2f;
-                float value = float.NaN;
-                if (Physics.Raycast(new Vector3(x, RayTop, z), Vector3.down, out var hit, RayTop - range.x, RoofMask, QueryTriggerInteraction.Ignore))
+                if (p.Heights == null)
                 {
-                    value = Mathf.InverseLerp(range.x, range.y, hit.point.y);
-                    hits++;
+                    int x0 = Mathf.FloorToInt((p.Area.xMin + world / 2f) / world * resX);
+                    int x1 = Mathf.FloorToInt((p.Area.xMax + world / 2f) / world * resX);
+                    int y0 = Mathf.FloorToInt((p.Area.yMin + world / 2f) / world * resY);
+                    int y1 = Mathf.FloorToInt((p.Area.yMax + world / 2f) / world * resY);
+                    if (x1 < 0 || y1 < 0 || x0 >= resX || y0 >= resY)
+                    {
+                        p.Skipped = true;
+                        Core.Log.Msg($"rain mask: {p.Owner} lies outside the game's {world:0} m rain mask; its rain is hidden only around the camera");
+                        return false;
+                    }
+                    x0 = Mathf.Clamp(x0, 0, resX - 1); x1 = Mathf.Clamp(x1, 0, resX - 1);
+                    y0 = Mathf.Clamp(y0, 0, resY - 1); y1 = Mathf.Clamp(y1, 0, resY - 1);
+                    int w0 = x1 - x0 + 1, h0 = y1 - y0 + 1;
+                    if (w0 * h0 > MaxTexels)
+                    {
+                        p.Skipped = true;
+                        Core.Log.Warning($"rain mask: {p.Owner} spans {w0}x{h0} texels, more than {MaxTexels}; it is not written and its rain is hidden only around the camera");
+                        return false;
+                    }
+                    p.Texels = new RectInt(x0, y0, w0, h0);
+                    p.Heights = new float[w0 * h0];
+                    p.MeasuredRows = 0;
+                    p.Hits = 0;
+                    p.MeasureFrames = 0;
                 }
-                p.Heights[j * w + i] = value;
+                var t = p.Texels;
+                int w = t.width;
+                int end = Mathf.Min(t.height, p.MeasuredRows + Mathf.Max(1, RaysPerFrame / w));
+                var range = mc.MinMaxHeight;
+                for (int j = p.MeasuredRows; j < end; j++)
+                for (int i = 0; i < w; i++)
+                {
+                    float x = (t.x + i + 0.5f) / resX * world - world / 2f;
+                    float z = (t.y + j + 0.5f) / resY * world - world / 2f;
+                    float value = float.NaN;
+                    if (Physics.Raycast(new Vector3(x, RayTop, z), Vector3.down, out var hit, RayTop - range.x, RoofMask, QueryTriggerInteraction.Ignore))
+                    {
+                        value = Mathf.InverseLerp(range.x, range.y, hit.point.y);
+                        p.Hits++;
+                    }
+                    p.Heights[j * w + i] = value;
+                }
+                p.MeasuredRows = end;
+                p.MeasureFrames++;
+                if (end < t.height) return false;
+                Core.Log.Msg($"rain mask: {p.Owner} measured {w}x{t.height} texels over x {p.Area.xMin:0.0}..{p.Area.xMax:0.0}, z {p.Area.yMin:0.0}..{p.Area.yMax:0.0} " +
+                             $"in {p.MeasureFrames} frames; {p.Hits} rays hit");
+                return true;
             }
-            Core.Log.Msg($"rain mask: {p.Owner} measured {w}x{h} texels over x {p.Area.xMin:0.0}..{p.Area.xMax:0.0}, z {p.Area.yMin:0.0}..{p.Area.yMax:0.0}; {hits} rays hit");
-            return true;
+            catch (Exception e)
+            {
+                p.Failed = true;
+                Core.Log.Error($"rain mask: measuring {p.Owner} failed; the rain inside its roofs stays hidden only while the camera stands in the state's area: {e}");
+                return false;
+            }
         }
 
         /// <summary>The mask's texels in <paramref name="t"/>, row by row from the lower left.</summary>
-        private static Color[] ReadRegion(RenderTexture mask, RectInt t)
+        private static Il2CppStructArray<Color> ReadRegion(RenderTexture mask, RectInt t)
         {
             var read = new Texture2D(t.width, t.height, TextureFormat.RGBAFloat, false, true);
             var active = RenderTexture.active;
@@ -310,7 +398,7 @@ namespace MapExpansions.World
             {
                 RenderTexture.active = mask;
                 read.ReadPixels(new Rect(t.x, t.y, t.width, t.height), 0, 0, false);
-                return read.GetPixels().ToArray();
+                return read.GetPixels();
             }
             finally
             {
@@ -321,15 +409,20 @@ namespace MapExpansions.World
 
         private static float Height(Vector2 range, float t) => Mathf.Lerp(range.x, range.y, t);
 
-        /// <summary>Reads back one texel this patch raised and logs it next to the value it wrote.</summary>
+        /// <summary>
+        /// Reads back one texel this patch raised and logs it next to the value it wrote. A higher value counts as kept:
+        /// a later state's roof or a camp modification can raise the texel further, and a copy of the baked map always
+        /// brings it below the written value.
+        /// </summary>
         private static bool LogProbe(MaskController mc, StatePatch p, string when)
         {
             var range = mc.MinMaxHeight;
             float r = ReadRegion(mc._maskRenderTexture, new RectInt(p.Probe.x, p.Probe.y, 1, 1))[0].r;
-            bool ok = Mathf.Abs(r - p.ProbeValue) < 1e-4f;
+            bool ok = r >= p.ProbeValue - 1e-4f;
+            string verdict = !ok ? "lost" : r > p.ProbeValue + 1e-4f ? "match (raised higher by another write)" : "match";
             var world = TexelCentre(mc, p.Probe);
             Core.Log.Msg($"rain mask: {p.Owner} read back {when}: texel ({p.Probe.x}, {p.Probe.y}) at x {world.x:0.00}, z {world.y:0.00} holds R {r:0.0000} ({Height(range, r):0.00} m), " +
-                         $"written {p.ProbeValue:0.0000} ({Height(range, p.ProbeValue):0.00} m): {(ok ? "match" : "lost")}");
+                         $"written {p.ProbeValue:0.0000} ({Height(range, p.ProbeValue):0.00} m): {verdict}");
             return ok;
         }
 
@@ -362,16 +455,50 @@ namespace MapExpansions.World
             WriteAll(mc, "copy without hook");
         }
 
-        /// <summary>Lets the game's CPU copy of the mask, read by its height and cover queries, see the written roofs.</summary>
-        private static void RefreshCpuCopy(MaskController mc)
+        /// <summary>
+        /// Queues a refresh of the game's CPU copy of the mask, read by its height and cover queries. The game's
+        /// conversion stops a running one, whose 16 MB compute buffer is then never released, so the refresh starts from
+        /// <see cref="Tick"/> once no conversion runs, at most one per frame.
+        /// </summary>
+        private static void RequestCpuRefresh(string reason)
         {
+            if (!CpuRefreshReasons.Contains(reason)) CpuRefreshReasons.Add(reason);
+        }
+
+        private static void RefreshCpuCopyWhenFree()
+        {
+            if (CpuRefreshReasons.Count == 0) return;
+            var mc = Controller(out string why);
+            if (mc == null)
+            {
+                if (_cpuWaitReported != why) Core.Log.Msg($"rain mask: the CPU copy refresh waits, {why}");
+                _cpuWaitReported = why;
+                return;
+            }
+            if (mc._heightConversionCo != null)
+            {
+                if (_cpuWaitSince < 0f)
+                {
+                    _cpuWaitSince = Time.unscaledTime;
+                    Core.Log.Msg($"rain mask: the CPU copy refresh ({string.Join(", ", CpuRefreshReasons)}) waits for the conversion that runs");
+                    return;
+                }
+                if (Time.unscaledTime - _cpuWaitSince < ConversionWaitLimit) return;
+                Core.Log.Warning($"rain mask: the game's conversion of the mask runs for more than {ConversionWaitLimit:0} s; the CPU copy refresh starts anyway and stops it");
+            }
+            string reasons = string.Join(", ", CpuRefreshReasons);
+            CpuRefreshReasons.Clear();
+            _cpuWaitSince = -1f;
+            _cpuWaitReported = null;
             try
             {
                 mc.ConvertHeightToArray();
+                _cpuRefreshes++;
+                Core.Log.Msg($"rain mask: game CPU copy of the mask refreshed in frame {Time.frameCount} ({reasons})");
             }
             catch (Exception e)
             {
-                Core.Log.Warning($"rain mask: refreshing the game's CPU copy of the mask failed; its height queries keep the old roofs: {e.Message}");
+                Core.Log.Error($"rain mask: refreshing the game's CPU copy of the mask failed ({reasons}); its height queries keep the old roofs: {e}");
             }
         }
 
@@ -403,7 +530,7 @@ namespace MapExpansions.World
             WriteAll(mc, by);
         }
 
-        /// <summary>Dev console: the mask and the game's CPU copy at a point, and the written states.</summary>
+        /// <summary>Dev console: the mask, the game's CPU copy and the roof a ray finds now at a point, and the written states.</summary>
         internal static string Describe(float x, float z)
         {
             var mc = Controller(out string why);
@@ -416,9 +543,71 @@ namespace MapExpansions.World
             var c = ReadRegion(mask, new RectInt(texel.x, texel.y, 1, 1))[0];
             var range = mc.MinMaxHeight;
             float cpu = NetworkSingleton<EnvironmentManager>.Instance.GetHeightFromPosition(new Vector3(x, 0f, z));
-            var states = string.Join(", ", Patches.Select(p => $"{p.Owner} {(p.Failed ? "failed" : p.Skipped ? "skipped" : p.Written ? "written" : "pending")}"));
+            var centre = TexelCentre(mc, texel);
+            string live = Physics.Raycast(new Vector3(centre.x, RayTop, centre.y), Vector3.down, out var hit, RayTop - range.x, RoofMask, QueryTriggerInteraction.Ignore)
+                ? $"{Height(range, Mathf.InverseLerp(range.x, range.y, hit.point.y)):0.00} m" : "none";
+            var states = string.Join(", ", Patches.Select(p => $"{p.Owner} {(p.Failed ? "failed" : p.Skipped ? "skipped" : p.Written ? "written" : p.Heights != null ? "measuring" : "pending")}"));
             return $"rain mask: x {x:0.00}, z {z:0.00} = texel ({texel.x}, {texel.y}) of {mask.width}x{mask.height} {mask.graphicsFormat}: R {c.r:0.0000} ({Height(range, c.r):0.00} m), G {c.g:0.0000}; " +
-                   $"game CPU copy {cpu:0.00} m; {Patches.Count} states [{states}], {_reapplies} writes";
+                   $"game CPU copy {cpu:0.00} m; live roof {live}; {Patches.Count} states [{states}], {_reapplies} writes, {_cpuRefreshes} CPU copy refreshes";
+        }
+
+        /// <summary>
+        /// Dev console: per written state, the texels where the mask holds a cached roof that a ray no longer finds
+        /// (stale) and the texels where a ray finds a roof above the mask (missing).
+        /// </summary>
+        internal static void Audit()
+        {
+            var mc = Controller(out string why);
+            if (mc == null)
+            {
+                Core.Log.Warning($"[dev] mxcover mask audit: {why}");
+                return;
+            }
+            var mask = mc._maskRenderTexture;
+            var range = mc.MinMaxHeight;
+            float world = mc.WorldSize;
+            // 5 cm in the mask's normalised units.
+            float tol = 0.05f / Mathf.Max(0.01f, range.y - range.x);
+            foreach (var p in Patches)
+            {
+                if (!p.Written || !p.Measured)
+                {
+                    Core.Log.Msg($"[dev] mxcover mask audit: {p.Owner} not checked, it is {(p.Failed ? "failed" : p.Skipped ? "skipped" : "not written yet")}");
+                    continue;
+                }
+                var t = p.Texels;
+                var read = ReadRegion(mask, t);
+                int stale = 0, missing = 0, hits = 0;
+                string firstStale = null, firstMissing = null;
+                for (int j = 0; j < t.height; j++)
+                for (int i = 0; i < t.width; i++)
+                {
+                    int k = j * t.width + i;
+                    float x = (t.x + i + 0.5f) / mask.width * world - world / 2f;
+                    float z = (t.y + j + 0.5f) / mask.height * world - world / 2f;
+                    float now = float.NaN;
+                    if (Physics.Raycast(new Vector3(x, RayTop, z), Vector3.down, out var hit, RayTop - range.x, RoofMask, QueryTriggerInteraction.Ignore))
+                    {
+                        now = Mathf.InverseLerp(range.x, range.y, hit.point.y);
+                        hits++;
+                    }
+                    float cached = p.Heights[k], r = read[k].r;
+                    bool roofGone = !float.IsNaN(cached) && (float.IsNaN(now) || cached > now + tol);
+                    if (roofGone && r >= cached - 1e-4f)
+                    {
+                        stale++;
+                        firstStale ??= $"x {x:0.00} z {z:0.00} mask {Height(range, r):0.00} m, ray {(float.IsNaN(now) ? "none" : Height(range, now).ToString("0.00") + " m")}";
+                    }
+                    if (!float.IsNaN(now) && now > r + tol)
+                    {
+                        missing++;
+                        firstMissing ??= $"x {x:0.00} z {z:0.00} mask {Height(range, r):0.00} m, ray {Height(range, now):0.00} m";
+                    }
+                }
+                Core.Log.Msg($"[dev] mxcover mask audit: {p.Owner}: {t.width}x{t.height} texels, {hits} rays hit; {stale} stale" +
+                             (firstStale != null ? $" (first {firstStale})" : "") + $", {missing} missing" + (firstMissing != null ? $" (first {firstMissing})" : ""));
+            }
+            Core.Log.Msg($"[dev] mxcover mask audit: {Patches.Count} states, {_reapplies} writes, {_cpuRefreshes} CPU copy refreshes");
         }
 
         [HarmonyPatch(typeof(MaskController), nameof(MaskController.UpdateMaskMap))]

@@ -17,7 +17,16 @@ Checks:
 - shots: the view from the vanilla room and from inside the wing are taken
 - removal: `baseddiag phase none` copies the baked mask back (wing at its old height), `phase complete` writes again
 
-    python Tests/rain-mask.py --slot mptest5 [--shots DIR] [--no-enter]
+Section overlap, on the Bungalow, whose sunroom (x -183..-174) and second storey (x -178..-162) cover rectangles
+overlap at x -178..-174:
+- the sunroom is measured once alone and once while the storey stands; removing the storey (as the build plan's Undo
+  does) leaves the sunroom's roof and drops the storey's: the mask over the overlap matches the sunroom alone, the
+  sunroom is measured again, and `mxcover mask audit` finds no stale and no missing texel
+- no rewrite loop: over 35 s after the writes no read-back reports "lost" and nothing is written again for a copy
+  without hook
+- one refresh of the game's CPU copy per frame at most, over the whole run
+
+    python Tests/rain-mask.py --slot mptest5 [--shots DIR] [--no-enter] [--sections sweatshop,overlap]
 """
 import argparse
 import os
@@ -176,16 +185,116 @@ def changed(a, b, box, holes=()):
     return sum(1 for v in diff.crop(box).getdata() if v)
 
 
+BUNGALOW = "baseddiag site=ray.bungalow phase "
+SUNROOM = "'based_bungalow_sunroom' world state complete"
+STOREY = "'based_bungalow_storey' world state complete"
+# The overlap of the sunroom's and the storey's cover rectangles, sampled on a grid.
+OVERLAP_X = (-177.5, -176.5, -175.5, -174.5)
+OVERLAP_Z = (110.0, 112.5, 115.0, 117.5, 120.0)
+SAME = 0.1                              # metres two mask readings may differ and count as equal
+
+
+def grid(run, label):
+    """The mask height at every overlap grid point, keyed by (x, z)."""
+    values = {}
+    for x in OVERLAP_X:
+        for z in OVERLAP_Z:
+            h, _, _ = run.mask(x, z)
+            values[(x, z)] = h
+    print("INFO mask over the overlap, %s: %s" % (label, " ".join("%s,%s=%s" % (x, z, "-" if h is None else "%.2f" % h)
+                                                                   for (x, z), h in values.items())), flush=True)
+    return values
+
+
+def written_after(lines, owner):
+    return any("rain mask: %s written" % owner in l for l in lines)
+
+
+def overlap(run):
+    """Removing the storey leaves the sunroom's roof and drops the storey's; no rewrite loop after the writes."""
+    run.cmd(BUNGALOW + "storey:none", wait=5.0)
+    run.cmd(BUNGALOW + "sunroom:none", wait=5.0)
+    time.sleep(2.0)
+    baked = grid(run, "baked")
+    log = run.cmd(BUNGALOW + "sunroom:complete", wait=6.0)
+    run.check("sunroom alone written", written_after(log, SUNROOM), "")
+    alone = grid(run, "sunroom alone")
+
+    # The sunroom measured while the storey stands: its rays also hit the storey over the overlap.
+    run.cmd(BUNGALOW + "sunroom:none", wait=5.0)
+    log = run.cmd(BUNGALOW + "storey:complete", wait=6.0)
+    run.check("storey written", written_after(log, STOREY), "")
+    window = run.mark()
+    log = run.cmd(BUNGALOW + "sunroom:complete", wait=6.0)
+    run.check("sunroom written while the storey stands", written_after(log, SUNROOM), "")
+    both = grid(run, "both")
+    above = [k for k in both if both[k] is not None and alone[k] is not None and both[k] - alone[k] > SAME]
+    run.check("the storey raises the overlap above the sunroom alone (the case is exercised)", len(above) > 0,
+              "%d of %d points" % (len(above), len(both)))
+
+    time.sleep(35.0)
+    lines = run.lines(window)
+    rewrites = [l for l in lines if "written (copy without hook)" in l]
+    lost = [l for l in lines if "rain mask:" in l and l.endswith(": lost")]
+    writes = [l for l in lines if re.search(r"rain mask: .* written \(", l)]
+    checks = [l for l in lines if "read back scheduled check" in l]
+    print("INFO 35 s after the writes: %d write lines, %d scheduled read-backs, %d lost, %d rewrites without hook"
+          % (len(writes), len(checks), len(lost), len(rewrites)), flush=True)
+    run.check("no rewrite loop over 35 s", not rewrites and not lost,
+              (rewrites or lost)[0].split("] ", 1)[-1] if (rewrites or lost) else "%d write lines, %d read-backs all match" % (len(writes), len(checks)))
+
+    log = run.cmd(BUNGALOW + "storey:none", wait=5.0)
+    run.check("the sunroom is measured again after the storey goes",
+              any("rain mask: %s overlaps %s; measured again" % (SUNROOM, STOREY) in l for l in log)
+              and any("rain mask: %s measured" % SUNROOM in l for l in log),
+              next((l.split("] ", 1)[-1] for l in log if "overlaps" in l), "no 'overlaps ... measured again' line"))
+    after = grid(run, "storey removed")
+    diff = [(k, after[k], alone[k]) for k in after if after[k] is None or alone[k] is None or abs(after[k] - alone[k]) > SAME]
+    run.check("storey removed: the overlap matches the sunroom alone (sunroom roof kept, storey roof gone)", not diff,
+              "differs at %s" % ["%s,%s: %s vs %s" % (k[0], k[1], a, s) for k, a, s in diff[:4]] if diff else "%d points" % len(after))
+    kept = [k for k in after if after[k] is not None and baked[k] is not None and alone[k] is not None and alone[k] - baked[k] > SAME]
+    run.check("storey removed: the sunroom's own roof stays above the baked mask", all(after[k] - baked[k] > SAME for k in kept) and kept,
+              "%d points where the sunroom raises the mask" % len(kept))
+
+    log = run.cmd("mxcover mask audit", wait=1.5)
+    audit = [l.split("] ", 1)[-1] for l in log if "mxcover mask audit: %s:" % SUNROOM in l]
+    for line in [l for l in log if "mxcover mask audit:" in l]:
+        print("INFO " + line.split("] ", 1)[-1], flush=True)
+    run.check("audit: the sunroom holds no stale and no missing texel",
+              bool(audit) and " 0 stale" in audit[0] and " 0 missing" in audit[0], audit[0] if audit else "no audit line")
+
+
+def cpu_refreshes(run):
+    """At most one refresh of the game's CPU copy per frame, over the whole session log."""
+    path = run.g.log_path()
+    text = open(path, "rb").read().decode("utf-8", errors="replace").splitlines() if path else []
+    frames = [int(m.group(1)) for m in (re.search(r"game CPU copy of the mask refreshed in frame (\d+)", l) for l in text) if m]
+    repeated = sorted({f for f in frames if frames.count(f) > 1})
+    run.check("one CPU copy refresh per frame at most", frames and not repeated,
+              "%d refreshes, frames with more than one: %s" % (len(frames), repeated or "none"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--slot", default="mptest5")
     ap.add_argument("--shots", default="")
     ap.add_argument("--no-enter", dest="enter", action="store_false", default=True)
+    ap.add_argument("--sections", default="sweatshop,overlap")
     args = ap.parse_args()
     if args.shots:
         os.makedirs(args.shots, exist_ok=True)
     run = Run(args.slot, args.shots)
+    sections = [s.strip() for s in args.sections.split(",") if s.strip()]
+    if "sweatshop" in sections:
+        sweatshop(run, args)
+    if "overlap" in sections:
+        run.cmd("setweather heavyrain", wait=1.0)
+        overlap(run)
+    cpu_refreshes(run)
+    return run.summary()
 
+
+def sweatshop(run, args):
     run.cmd("mxtp " + PLAYER_SPOT, wait=2.0)
     log = run.cmd("baseddiag phase complete", wait=5.0) if args.enter else []
     if args.enter:
@@ -247,7 +356,6 @@ def main():
     time.sleep(1.0)
     wing, _, line = run.mask(*WING)
     run.check("complete again: the wing texel is raised again", wing is not None and wing >= ROOF_MIN, line.split("] ", 1)[-1])
-    return run.summary()
 
 
 if __name__ == "__main__":
