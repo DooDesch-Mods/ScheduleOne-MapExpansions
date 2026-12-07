@@ -4,6 +4,21 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.7.0] - 2026-12-07
+
+### Fixed
+- A player joining a host with a finished expansion is no longer dropped when a rule's collider has not loaded yet.
+- NPCs on another mod's navigation link walk to its end instead of standing stuck.
+- Rain no longer falls inside rooms an expansion builds, seen from the old part of the building or from outside.
+
+### Changed
+- The night change between two build stages takes about a second.
+
+### For mod authors
+- `CopyDefinition.Cuts` cuts areas out of a copy's look, for builds that join an existing building.
+- New `CutHoles` world-state rule opens holes in the terrain, for cellars and pits; leaving the state closes them.
+- A state cut that sits under another expansion's cut no longer fails when its state changes back.
+
 ## [1.6.1] - 2026-12-02
 
 ### Fixed
