@@ -1,3 +1,5 @@
+using System.Reflection;
+using DooDesch.Compat;
 using HarmonyLib;
 using Il2CppScheduleOne.Persistence;
 using Il2CppScheduleOne.Persistence.Datas;
@@ -33,21 +35,57 @@ namespace MapExpansions.Source
         }
     }
 
-    [HarmonyPatch(typeof(LoadManager), nameof(LoadManager.StartGame))]
-    internal static class StartGamePatch
+    /// <summary>
+    /// The load manager's entry points differ between game versions: StartGame takes (info, allowLoadStacking,
+    /// allowSaveBackup) on 0.4.7 and (info, useTugboat) on 0.4.8, and a client joins through LoadAsClient(steamId64) on
+    /// 0.4.7 and JoinGame(joinCode) on 0.4.8. They are resolved by name at runtime so one DLL binds on both.
+    /// </summary>
+    internal static class LoadTargets
     {
-        private static bool Prefix(LoadManager __instance, SaveInfo info, bool allowLoadStacking, bool allowSaveBackup)
+        public static MethodBase StartGame() => Resolve(new[] { "StartGame" }, -1);
+
+        public static MethodBase Join() => Resolve(new[] { "JoinGame", "LoadAsClient" }, 1);
+
+        private static MethodBase Resolve(string[] names, int paramCount)
         {
-            return !LoadGate.Defer("StartGame", () => __instance.StartGame(info, allowLoadStacking, allowSaveBackup));
+            var m = GameCompat.FindMethod(typeof(LoadManager), names, paramCount);
+            if (m == null)
+                Core.Log.Warning($"load gate: LoadManager.{{{string.Join("|", names)}}} not found in this game build; the patch is not applied");
+            return m;
+        }
+
+        /// <summary>
+        /// Holds the call back while the capture runs; the deferred call repeats the original with the arguments it came
+        /// with, whatever their number, so the same code serves both game versions.
+        /// </summary>
+        public static bool Hold(string what, LoadManager instance, MethodBase original, object[] args)
+        {
+            var copy = (object[])args.Clone();
+            return LoadGate.Defer(what, () => original.Invoke(instance, copy));
         }
     }
 
-    [HarmonyPatch(typeof(LoadManager), nameof(LoadManager.LoadAsClient))]
+    [HarmonyPatch]
+    internal static class StartGamePatch
+    {
+        private static MethodBase TargetMethod() => LoadTargets.StartGame();
+        private static bool Prepare() => LoadTargets.StartGame() != null;
+
+        private static bool Prefix(LoadManager __instance, MethodBase __originalMethod, object[] __args)
+        {
+            return !LoadTargets.Hold("StartGame", __instance, __originalMethod, __args);
+        }
+    }
+
+    [HarmonyPatch]
     internal static class LoadAsClientPatch
     {
-        private static bool Prefix(LoadManager __instance, string steamId64)
+        private static MethodBase TargetMethod() => LoadTargets.Join();
+        private static bool Prepare() => LoadTargets.Join() != null;
+
+        private static bool Prefix(LoadManager __instance, MethodBase __originalMethod, object[] __args)
         {
-            return !LoadGate.Defer("LoadAsClient", () => __instance.LoadAsClient(steamId64));
+            return !LoadTargets.Hold("LoadAsClient", __instance, __originalMethod, __args);
         }
     }
 }

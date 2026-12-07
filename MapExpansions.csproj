@@ -72,6 +72,10 @@
     <InternalsVisibleTo Include="MapExpansions.Editor" />
   </ItemGroup>
 
+  <!-- One DLL for game 0.4.7 and 0.4.8 (DooDesch.Compat.GameCompat): linked source, must come after the Workspace Remove. -->
+  <Import Project="$(MSBuildThisFileDirectory)../Workspace/build/GameCompat.props" Condition="Exists('$(MSBuildThisFileDirectory)../Workspace/build/GameCompat.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)Workspace/build/GameCompat.props" Condition="Exists('$(MSBuildThisFileDirectory)Workspace/build/GameCompat.props')" />
+
   <!-- Must come after the Remove above, or it would drop this generated file again. -->
   <Import Project="$(MSBuildThisFileDirectory)../Workspace/build/ModVersion.props" Condition="Exists('$(MSBuildThisFileDirectory)../Workspace/build/ModVersion.props')" />
   <Import Project="$(MSBuildThisFileDirectory)Workspace/build/ModVersion.props" Condition="Exists('$(MSBuildThisFileDirectory)Workspace/build/ModVersion.props')" />

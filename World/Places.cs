@@ -8,6 +8,7 @@ using Il2CppScheduleOne.Map;
 using Il2CppScheduleOne.Vehicles;
 using MapExpansions.Lifecycle;
 using MapExpansions.Regions;
+using MapExpansions.Source;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -101,7 +102,7 @@ namespace MapExpansions.World
             go.transform.localPosition = d.Doors[0].Position;
 
             var building = go.AddComponent<NPCEnterableBuilding>();
-            building.BuildingName = d.Name;
+            NameCompat.SetBuildingName(building, d.Name);
             building.BakedGUID = guid.ToString();
             var doors = new Il2CppReferenceArray<StaticDoor>(d.Doors.Count);
             for (int i = 0; i < d.Doors.Count; i++)
@@ -230,7 +231,7 @@ namespace MapExpansions.World
                 if (s.transform.root.name.StartsWith("MapExpansions.", StringComparison.Ordinal)) continue;
                 if (s.IntObj.GetComponentInChildren<Collider>(true) == null) continue;
                 _knockTemplate = s;
-                Core.Log.Msg($"places: knock doors take layer and sound from '{s.name}' in '{s.Building?.BuildingName}'");
+                Core.Log.Msg($"places: knock doors take layer and sound from '{s.name}' in '{(s.Building != null ? NameCompat.BuildingName(s.Building) : null)}'");
                 return s;
             }
             Core.Log.Warning("places: the main world has no knock door with a collider and a sound; knock doors use layer Default and stay silent");

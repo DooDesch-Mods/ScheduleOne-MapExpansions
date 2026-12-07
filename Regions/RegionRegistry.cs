@@ -8,6 +8,7 @@ using Il2CppScheduleOne.Levelling;
 using Il2CppScheduleOne.Map;
 using Il2CppScheduleOne.NPCs;
 using MapExpansions.Lifecycle;
+using MapExpansions.Source;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -150,13 +151,13 @@ namespace MapExpansions.Regions
                 var data = new MapRegionData
                 {
                     Region = e.Region,
-                    Name = e.Definition.Name,
                     UnlockedByDefault = e.Definition.UnlockedByDefault,
                     StartingNPCs = new Il2CppReferenceArray<NPC>(0),
                     RegionDeliveryLocations = new Il2CppReferenceArray<DeliveryLocation>(0),
                     AdjacentRegions = new Il2CppReferenceArray<MapRegionData.RegionContainer>(0),
                     RegionBounds = zone,
                 };
+                NameCompat.SetRegionName(data, e.Definition.Name);
                 // Map.Awake has already run its unlock loop over the vanilla regions.
                 if (data.UnlockedByDefault) data.SetUnlocked();
                 arr[n++] = data;
@@ -241,7 +242,8 @@ namespace MapExpansions.Regions
         /// Vanilla unlocks region + 1 when a region's influence drops through 0.3. For an expansion region that number
         /// is no region, the lookup fails and the client is dropped; the change is applied here without the unlock.
         /// </summary>
-        [HarmonyPatch(typeof(CartelInfluence), nameof(CartelInfluence.RpcLogic___ChangeInfluence_1267088319))]
+        [HarmonyPatch(typeof(CartelInfluence), nameof(CartelInfluence.RpcLogic___ChangeInfluence_1267088319),
+            new[] { typeof(EMapRegion), typeof(float), typeof(float) })]
         private static class ChangeInfluencePatch
         {
             private static bool Prefix(CartelInfluence __instance, EMapRegion region, float oldInfluence, float newInfluence)

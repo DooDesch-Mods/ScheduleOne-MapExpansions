@@ -1,3 +1,5 @@
+using System.Reflection;
+using DooDesch.Compat;
 using HarmonyLib;
 using Il2CppScheduleOne.Core.Weather;
 using Il2CppScheduleOne.DevUtilities;
@@ -133,9 +135,24 @@ namespace MapExpansions.World
             }
         }
 
-        [HarmonyPatch(typeof(EnvironmentManager), "DetermineWeatherVolumeWithTarget")]
+        /// <summary>
+        /// 0.4.7 reads the player's position inside DetermineWeatherVolumeWithTarget(), 0.4.8 hands it in as a parameter.
+        /// The prefix reads the same position from the manager on both, so it takes no parameter.
+        /// </summary>
+        [HarmonyPatch]
         private static class TargetPatch
         {
+            private static MethodBase TargetMethod() => Resolve();
+            private static bool Prepare() => Resolve() != null;
+
+            private static MethodBase Resolve()
+            {
+                var m = GameCompat.FindMethod(typeof(EnvironmentManager), new[] { "DetermineWeatherVolumeWithTarget" });
+                if (m == null)
+                    Core.Log.Warning("weather reach: EnvironmentManager.DetermineWeatherVolumeWithTarget not found in this game build; the camera's lookup is not patched and the expansions stay dry");
+                return m;
+            }
+
             private static bool Prefix(EnvironmentManager __instance)
             {
                 try

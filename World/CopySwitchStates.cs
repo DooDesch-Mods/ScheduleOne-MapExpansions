@@ -1,4 +1,6 @@
+using System.Reflection;
 using HarmonyLib;
+using MapExpansions.Source;
 using Il2CppFishNet;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Misc;
@@ -125,9 +127,12 @@ namespace MapExpansions.World
         /// Every load starts from the file of the save it loads, not from what the session before left, so a state that
         /// was switched but not saved does not come back.
         /// </summary>
-        [HarmonyPatch(typeof(LoadManager), nameof(LoadManager.StartGame))]
+        [HarmonyPatch]
         private static class ForgetOnLoad
         {
+            private static MethodBase TargetMethod() => LoadTargets.StartGame();
+            private static bool Prepare() => LoadTargets.StartGame() != null;
+
             private static void Prefix()
             {
                 _readFrom = null;
@@ -160,8 +165,7 @@ namespace MapExpansions.World
                     lines.Sort(StringComparer.Ordinal);
                     File.WriteAllLines(file, lines);
                     var save = Singleton<SaveManager>.Instance;
-                    if (save != null && save.ApprovedBaseLevelPaths != null) save.ApprovedBaseLevelPaths.Add(FileName);
-                    else Core.Log.Warning($"switches: no save manager to approve '{FileName}'; the save may delete it");
+                    if (save == null || !NameCompat.Approve(save, FileName)) Core.Log.Warning($"switches: no save manager to approve '{FileName}'; the save may delete it");
                     Core.Log.Msg($"switches: kept {lines.Count} copied switch states in '{file}'");
                 }
                 catch (Exception e)
