@@ -24,6 +24,16 @@ namespace MapExpansions.Source
         private static readonly List<(Vector3 a, Vector3 b, float width)> Ends = new();
         private static int _crossings;
 
+        // Seams whose links a state change removed. An agent that stood on such a link stays in the off-mesh-link state
+        // after the link is gone; without this list the vanilla ladder code takes it over and throws every frame until
+        // the agent is moved by something else. The oldest entries drop out once the list is full.
+        private const int RetiredKept = 64;
+        private static readonly List<(Vector3 a, Vector3 b, float width)> Retired = new();
+        // Agents already reported per case and link start, keyed by instance id, so each case logs once per NPC and link
+        // without building a string every frame the agent stands on the link.
+        private enum Report { Gone, Unknown, Retired, RetiredDone, Failed, AutoTraverse }
+        private static readonly HashSet<(int npc, Report report, Vector3 start)> Reported = new();
+
         // Crossings per NPC. A worker crosses the same seams all day on its way between stations, so the count alone
         // says nothing. An NPC that walks back over the seam it just crossed while it still heads for the same spot
         // is pacing; that is warned once per NPC and destination.
@@ -139,12 +149,34 @@ namespace MapExpansions.Source
         {
             internal readonly List<NavMeshLinkInstance> Links = new();
             internal (Vector3 a, Vector3 b, float width) End;
+            // False while AddOwned is still adding links; a failed AddOwned disposes a lease that never reached the seam list.
+            internal bool Registered;
             public void Dispose()
             {
                 foreach (var link in Links) { link.Remove(); Instances.Remove(link); }
+                bool hadLinks = Links.Count > 0;
                 Links.Clear();
-                Ends.Remove(End);
+                if (Ends.Remove(End))
+                {
+                    if (hadLinks) Retire(End);
+                }
+                else if (hadLinks && Registered)
+                    Core.Log.Warning($"nav link {End.a} -> {End.b}: removed its links, but the seam was not in the seam list; agents on it are not walked to its end");
             }
+        }
+
+        private static void Retire((Vector3 a, Vector3 b, float width) end)
+        {
+            // A seam that a state toggles on and off stays one entry, so it does not push other seams out.
+            Retired.Remove(end);
+            Retired.Add(end);
+            if (Retired.Count > RetiredKept)
+            {
+                var dropped = Retired[0];
+                Retired.RemoveAt(0);
+                Core.Log.Warning($"nav link {dropped.a} -> {dropped.b}: dropped from the {RetiredKept} removed seams kept; an agent still on it is stopped where it stands");
+            }
+            Core.Log.Msg($"nav link {end.a} -> {end.b}: removed by a state change, kept as removed seam ({Retired.Count} kept)");
         }
 
         internal static Lease AddOwned(Vector3 a, Vector3 b, float width, IEnumerable<int> agents)
@@ -165,6 +197,8 @@ namespace MapExpansions.Source
                     Instances.Add(link);
                 }
                 Ends.Add(lease.End);
+                lease.Registered = true;
+                Retired.Remove(lease.End);
                 return lease;
             }
             catch (Exception original)
@@ -181,14 +215,18 @@ namespace MapExpansions.Source
             Core.Log.Msg($"nav links: removed {Instances.Count} link instances ({Ends.Count} seams), {Describe()}");
             Instances.Clear();
             Ends.Clear();
+            Retired.Clear();
+            Reported.Clear();
             Tallies.Clear();
             _crossings = 0;
         }
 
         /// <summary>True when the link an agent stands on starts and ends at one of our seams, in either direction.</summary>
-        private static bool IsOurs(Vector3 start, Vector3 end)
+        private static bool IsOurs(Vector3 start, Vector3 end) => Matches(Ends, start, end);
+
+        private static bool Matches(List<(Vector3 a, Vector3 b, float width)> seams, Vector3 start, Vector3 end)
         {
-            foreach (var (a, b, width) in Ends)
+            foreach (var (a, b, width) in seams)
             {
                 // A wide link reports the ends where the agent crosses, anywhere across its width.
                 float tol = width * 0.5f + 1f;
@@ -196,6 +234,9 @@ namespace MapExpansions.Source
             }
             return false;
         }
+
+        /// <summary>True the first time this case is reported for this NPC and link; later calls stay quiet.</summary>
+        private static bool FirstReport(NPCMovement npc, Report report, Vector3 start) => Reported.Add((npc.GetInstanceID(), report, start));
 
         private static bool Near(Vector3 p, Vector3 q, float tol)
         {
@@ -209,14 +250,49 @@ namespace MapExpansions.Source
         {
             private static bool Prefix(NPCMovement __instance, bool __runOriginal)
             {
-                if (!__runOriginal || Ends.Count == 0) return true;
+                if (!__runOriginal || (Ends.Count == 0 && Retired.Count == 0)) return true;
                 try
                 {
                     NavMeshAgent agent = __instance._agent;
                     if (agent == null || !agent.enabled || !agent.isOnOffMeshLink) return true;
                     OffMeshLinkData link = agent.currentOffMeshLinkData;
                     if (link.offMeshLink != null) return true;
-                    if (!IsOurs(link.startPos, link.endPos)) return true;
+                    // From here vanilla would call offMeshLink.GetComponent<Ladder>() on null and throw every frame.
+                    if (!link.valid)
+                    {
+                        // The link is gone and its ends are unknown. Ending the link leaves the agent on the mesh where
+                        // it stands, and its next path starts from there.
+                        agent.CompleteOffMeshLink();
+                        if (FirstReport(__instance, Report.Gone, link.startPos))
+                            Core.Log.Warning($"nav link: {__instance.gameObject.name} stood on a removed link at {agent.transform.position}; ended it there");
+                        return false;
+                    }
+                    // An agent another mod set to traverse links itself is moved by Unity; walking it too would move it twice.
+                    // Only the game's ladder code, which would throw on the link, is skipped.
+                    if (agent.autoTraverseOffMeshLink)
+                    {
+                        if (FirstReport(__instance, Report.AutoTraverse, link.startPos))
+                            Core.Log.Msg($"nav link: {__instance.gameObject.name} traverses the link {link.startPos} -> {link.endPos} on its own (autoTraverseOffMeshLink); " +
+                                         "Unity moves it, only the game's ladder code is skipped");
+                        return false;
+                    }
+                    // A link that is no seam of ours, or one a state change removed, is walked to its end like a seam:
+                    // the game's ladder code would throw on it every frame, and ending it on the spot would put the NPC
+                    // at the far end in one frame. Only crossings of our seams, current or removed, are counted.
+                    bool retired = false, foreign = false;
+                    if (!IsOurs(link.startPos, link.endPos))
+                    {
+                        retired = true;
+                        if (!Matches(Retired, link.startPos, link.endPos))
+                        {
+                            foreign = true;
+                            if (FirstReport(__instance, Report.Unknown, link.startPos))
+                                Core.Log.Warning($"nav link: {__instance.gameObject.name} stood on a link without OffMeshLink {link.startPos} -> {link.endPos} " +
+                                                 "that is no MapExpansions seam; walks it to the link's end, since the game's ladder code would throw on it");
+                        }
+                        else if (FirstReport(__instance, Report.Retired, link.startPos))
+                            Core.Log.Msg($"nav link: {__instance.gameObject.name} stood on seam {link.startPos} -> {link.endPos} when a state change removed it; walks it to its end");
+                    }
 
                     Transform t = agent.transform;
                     Vector3 end = link.endPos + Vector3.up * agent.baseOffset;
@@ -227,16 +303,23 @@ namespace MapExpansions.Source
                     if ((t.position - end).sqrMagnitude < 0.0025f)
                     {
                         agent.CompleteOffMeshLink();
-                        Record(__instance.gameObject.name, link.startPos, link.endPos, agent.destination);
+                        if (retired && FirstReport(__instance, Report.RetiredDone, link.startPos))
+                            Core.Log.Msg($"nav link: {__instance.gameObject.name} reached the end {link.endPos} of a link that is no current seam");
+                        if (!foreign)
+                        {
+                            Record(__instance.gameObject.name, link.startPos, link.endPos, agent.destination);
 #if DEBUG
-                        Core.Log.Msg($"nav link: {__instance.gameObject.name} crossed a seam {link.startPos} -> {link.endPos} toward {agent.destination}, path {agent.pathStatus}, {agent.path?.corners?.Length ?? 0} corners ({_crossings} crossings)");
+                            Core.Log.Msg($"nav link: {__instance.gameObject.name} crossed a seam {link.startPos} -> {link.endPos} toward {agent.destination}, path {agent.pathStatus}, {agent.path?.corners?.Length ?? 0} corners ({_crossings} crossings)");
 #endif
+                        }
                     }
                     return false;
                 }
                 catch (Exception e)
                 {
-                    Core.Log.Warning($"nav link: could not walk {__instance.gameObject.name} across a seam, vanilla handles it as a ladder: {e.Message}");
+                    if (FirstReport(__instance, Report.Failed, Vector3.zero))
+                        Core.Log.Error($"nav link: could not walk {__instance.gameObject.name} across a seam; the game's own Update runs instead " +
+                                       $"(logged once per NPC): {e}");
                     return true;
                 }
             }

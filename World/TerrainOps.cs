@@ -104,7 +104,8 @@ namespace MapExpansions.World
                         };
                         turned[y * res + x] = solid[sy * res + sx];
                     }
-                WriteHoles(td, res, turned);
+                HoleMask.Forget(td);
+                WriteHoles(td, res, turned, new RectInt(0, 0, res, res));
                 return $"{open} open";
             }, warnOnly: true);
 
@@ -228,9 +229,42 @@ namespace MapExpansions.World
                 public int Res;
                 public int Added;
                 public List<string> Reasons = new();
+                public int MinX = int.MaxValue, MinY = int.MaxValue, MaxX = -1, MaxY = -1;
+
+                /// <summary>Widens the rectangle of changed cells to the cell with this index.</summary>
+                public void Touch(int i)
+                {
+                    int x = i % Res, y = i / Res;
+                    if (x < MinX) MinX = x;
+                    if (x > MaxX) MaxX = x;
+                    if (y < MinY) MinY = y;
+                    if (y > MaxY) MaxY = y;
+                }
+            }
+
+            // The holes MapExpansions last wrote into a terrain data, by its instance id. Reading the holes back from the
+            // GPU costs hundreds of milliseconds on the main terrain; after a write of ours the result is known already.
+            private static readonly Dictionary<int, bool[]> Known = new();
+
+            /// <summary>Drops the remembered holes of a terrain data whose holes changed outside this class.</summary>
+            public static void Forget(TerrainData td)
+            {
+                if (td != null) Known.Remove(td.GetInstanceID());
+            }
+
+            /// <summary>
+            /// When the world goes: drops every remembered holes array. The cloned terrain data goes with the world, and the
+            /// next load clones it again under a new instance id, so the old arrays would never be read again.
+            /// </summary>
+            public static void Reset()
+            {
+                int count = Known.Count;
+                Known.Clear();
+                Core.Log.Msg($"terrain: {count} remembered hole masks dropped");
             }
 
             private readonly Dictionary<IntPtr, Entry> _entries = new();
+            private readonly HashSet<IntPtr> _written = new();
             private readonly BuiltExpansion _owner;
 
             public HoleMask(BuiltExpansion owner) => _owner = owner;
@@ -243,7 +277,8 @@ namespace MapExpansions.World
             /// holes texture clips it only where the cell is open. <paramref name="slackBelow"/>, when given, replaces it
             /// downwards, for a test whose holes would show where nothing lies under them.
             /// </summary>
-            public int Cut(Terrain t, Rect worldArea, Func<float, float, float, bool> isHole, string reason, float slack = 0f, float? slackBelow = null)
+            public int Cut(Terrain t, Rect worldArea, Func<float, float, float, bool> isHole, string reason, float slack = 0f, float? slackBelow = null,
+                List<int> opened = null)
             {
                 var td = t.terrainData;
                 if (td == null) return 0;
@@ -284,6 +319,8 @@ namespace MapExpansions.World
                         }
                         if (!hole) continue;
                         e.Solid[i] = false;
+                        e.Touch(i);
+                        opened?.Add(i);
                         added++;
                     }
                 }
@@ -316,6 +353,7 @@ namespace MapExpansions.World
                         float wx = p.x + (x + 0.5f) / res * s.x;
                         if (wx < worldArea.xMin || wx > worldArea.xMax) continue;
                         e.Solid[i] = true;
+                        e.Touch(i);
                         closed++;
                     }
                 }
@@ -327,6 +365,35 @@ namespace MapExpansions.World
                 return closed;
             }
 
+            /// <summary>Closes the given hole cells by index, as <see cref="Cut"/> reported them; returns the number closed.</summary>
+            public int CloseCells(Terrain t, IReadOnlyList<int> cells, string reason)
+            {
+                if (t == null || t.terrainData == null) return 0;
+                var e = Get(t);
+                int closed = 0;
+                foreach (int i in cells)
+                {
+                    if (i < 0 || i >= e.Solid.Length || e.Solid[i]) continue;
+                    e.Solid[i] = true;
+                    e.Touch(i);
+                    closed++;
+                }
+                if (closed > 0)
+                {
+                    e.Added += closed;
+                    e.Reasons.Add($"{reason} closed {closed}");
+                }
+                return closed;
+            }
+
+            /// <summary>Size of one hole cell of the terrain in metres (x, z).</summary>
+            public static Vector2 CellSize(Terrain t)
+            {
+                var td = t.terrainData;
+                int res = Math.Max(1, td.holesResolution);
+                return new Vector2(td.size.x / res, td.size.z / res);
+            }
+
             private static readonly (float, float)[] Corners = { (0f, 0f), (-1f, -1f), (1f, -1f), (-1f, 1f), (1f, 1f) };
 
             private Entry Get(Terrain t)
@@ -334,15 +401,26 @@ namespace MapExpansions.World
                 if (_entries.TryGetValue(t.Pointer, out var e)) return e;
                 var td = t.terrainData;
                 int res = td.holesResolution;
-                e = new Entry { Terrain = t, Res = res, Solid = ReadHoles(td, res, t.name) };
+                bool[] solid;
+                if (Known.TryGetValue(td.GetInstanceID(), out var known) && known.Length == res * res)
+                {
+                    solid = (bool[])known.Clone();
+                    Core.Log.Msg($"terrain: holes of '{t.name}' taken from MapExpansions' last write, not read back");
+                }
+                else solid = ReadHoles(td, res, t.name);
+                e = new Entry { Terrain = t, Res = res, Solid = solid };
                 _entries[t.Pointer] = e;
                 return e;
             }
+
+            /// <summary>Whether the last <see cref="Apply"/> wrote this terrain's changed cells.</summary>
+            public bool Written(Terrain t) => t != null && _written.Contains(t.Pointer);
 
             /// <summary>Writes every changed terrain; returns the number of terrains written.</summary>
             public int Apply()
             {
                 int written = 0;
+                _written.Clear();
                 foreach (var e in _entries.Values)
                 {
                     if (e.Added == 0 || e.Terrain == null) continue;
@@ -350,37 +428,51 @@ namespace MapExpansions.World
                     try
                     {
                         var td = EnsureClone(e.Terrain, _owner);
-                        WriteHoles(td, e.Res, e.Solid);
+                        var rect = new RectInt(e.MinX, e.MinY, e.MaxX - e.MinX + 1, e.MaxY - e.MinY + 1);
+                        Known.Remove(td.GetInstanceID());
+                        WriteHoles(td, e.Res, e.Solid, rect);
+                        Known[td.GetInstanceID()] = (bool[])e.Solid.Clone();
                         written++;
-                        Core.Log.Msg($"terrain: '{e.Terrain.name}' {e.Added} hole cells changed ({string.Join(", ", e.Reasons)}) in {sw.ElapsedMilliseconds} ms");
+                        _written.Add(e.Terrain.Pointer);
+                        Core.Log.Msg($"terrain: '{e.Terrain.name}' {e.Added} hole cells changed ({string.Join(", ", e.Reasons)}) in a {rect.width} x {rect.height} block in {sw.ElapsedMilliseconds} ms");
                     }
                     catch (Exception ex)
                     {
                         RenderTexture.active = null;
-                        Core.Log.Error($"terrain: writing the holes of '{e.Terrain.name}' failed; it stays closed: {ex}");
+                        Core.Log.Error($"terrain: writing the holes of '{e.Terrain.name}' failed; its {e.Added} changed cells keep their old state: {ex}");
                     }
                 }
                 return written;
             }
         }
 
-        /// <summary>Writes solid flags as the terrain's holes texture.</summary>
-        private static void WriteHoles(TerrainData td, int res, bool[] solid)
+        /// <summary>Writes the solid flags inside <paramref name="rect"/> (cells) into the terrain's holes texture.</summary>
+        private static void WriteHoles(TerrainData td, int res, bool[] solid, RectInt rect)
         {
-            var pixels = new Il2CppStructArray<Color32>(res * res);
-            for (int i = 0; i < res * res; i++)
+            // Only the changed block is written, from one managed buffer in a single copy: setting millions of pixels
+            // one by one through the IL2CPP array costs hundreds of milliseconds in the day change.
+            int w = rect.width, h = rect.height;
+            var bytes = new byte[w * h * 4];
+            for (int y = 0, b = 0; y < h; y++)
             {
-                byte v = solid[i] ? (byte)255 : (byte)0;
-                pixels[i] = new Color32(v, v, v, v);
+                int row = (rect.y + y) * res + rect.x;
+                for (int x = 0; x < w; x++, b += 4)
+                {
+                    byte v = solid[row + x] ? (byte)255 : (byte)0;
+                    bytes[b] = v;
+                    bytes[b + 1] = v;
+                    bytes[b + 2] = v;
+                    bytes[b + 3] = v;
+                }
             }
-            var tex = new Texture2D(res, res, TextureFormat.RGBA32, false, true);
-            tex.SetPixels32(pixels);
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+            tex.LoadRawTextureData(new Il2CppStructArray<byte>(bytes));
             tex.Apply(false);
-            var rt = RenderTexture.GetTemporary(res, res, 0, RenderTextureFormat.R8, RenderTextureReadWrite.Linear);
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.R8, RenderTextureReadWrite.Linear);
             Graphics.Blit(tex, rt);
             var prev = RenderTexture.active;
             RenderTexture.active = rt;
-            td.CopyActiveRenderTextureToTexture(TerrainData.HolesTextureName, 0, new RectInt(0, 0, res, res), new Vector2Int(0, 0), false);
+            td.CopyActiveRenderTextureToTexture(TerrainData.HolesTextureName, 0, new RectInt(0, 0, w, h), new Vector2Int(rect.x, rect.y), false);
             RenderTexture.active = prev;
             RenderTexture.ReleaseTemporary(rt);
             Object.Destroy(tex);
@@ -411,11 +503,12 @@ namespace MapExpansions.World
                 tex.ReadPixels(new Rect(0, 0, res, res), 0, 0, false);
                 tex.Apply(false);
                 RenderTexture.active = prev;
-                var px = tex.GetPixels32();
+                // One bulk copy into managed memory; reading pixel by pixel through the IL2CPP array is slow.
+                byte[] raw = tex.GetRawTextureData();
                 int open = 0;
-                for (int i = 0; i < solid.Length && i < px.Length; i++)
+                for (int i = 0, b = 0; i < solid.Length && b < raw.Length; i++, b += 4)
                 {
-                    solid[i] = px[i].r > 127;
+                    solid[i] = raw[b] > 127;
                     if (!solid[i]) open++;
                 }
                 if (open > 0) Core.Log.Msg($"terrain: '{name}' already has {open} hole cells; they stay");

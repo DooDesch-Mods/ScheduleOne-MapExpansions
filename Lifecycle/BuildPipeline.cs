@@ -345,6 +345,8 @@ namespace MapExpansions.Lifecycle
                 if (Registry.GetState(id) != ExpansionState.Rejected) Registry.SetState(id, ExpansionState.Captured);
             }
             Builds.Clear();
+            // After the states closed their holes and the expansions took their cloned terrain data along.
+            TerrainOps.HoleMask.Reset();
             RegionRegistry.Teardown();
             Core.Log.Msg("teardown: main world left; all expansions removed");
         }

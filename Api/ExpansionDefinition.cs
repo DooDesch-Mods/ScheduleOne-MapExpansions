@@ -275,6 +275,16 @@ namespace MapExpansions
         /// state goes. For a trodden path or a gravel patch. World states only.
         /// </summary>
         Paint,
+
+        /// <summary>
+        /// Opens hole cells in each selected main terrain where its surface lies inside the rule's area: the cell's
+        /// centre inside the area's x and z, and the ground over the cell between the area's bottom and top. When the
+        /// state goes, exactly those cells close again; holes the terrain had before stay. For a cellar dug under a
+        /// building, whose walls and floor the state builds. A cell is a whole grid square of the terrain's holes
+        /// texture, so the state's walls should reach past the area by one cell. World states only;
+        /// <see cref="ObjectRule.Name"/> selects the terrain by name, empty for every terrain under the area.
+        /// </summary>
+        CutHoles,
     }
 
     /// <summary>Selects objects by name in one world, optionally limited to an area.</summary>

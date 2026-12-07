@@ -39,7 +39,28 @@ namespace MapExpansions.World
                         throw new InvalidOperationException($"property '{Property.PropertyCode}' added surface '{mounted.ParentSurface.name}' has a mounted item");
             foreach (var (_, tile) in Tiles)
                 if (tile != null && ((tile.BuildableOccupants?.Count ?? 0) > 0 || (tile.OccupantTiles?.Count ?? 0) > 0))
-                    throw new InvalidOperationException($"property '{Property.PropertyCode}' added tile {tile.x},{tile.y} is occupied");
+                    throw new InvalidOperationException($"property '{Property.PropertyCode}' added tile {tile.x},{tile.y} is occupied by {Occupants(tile)}");
+        }
+
+        // Names what stands on a tile, so a refused removal says which item to pick up.
+        private static string Occupants(Tile tile)
+        {
+            var names = new List<string>();
+            var seen = new HashSet<IntPtr>();
+            void Add(BuildableItem item)
+            {
+                if (item == null || !seen.Add(item.Pointer)) return;
+                names.Add($"{item.ItemInstance?.Definition?.ID ?? item.name} at {item.transform.position}");
+            }
+            foreach (var occupant in tile.BuildableOccupants?.ToArray() ?? Array.Empty<GridItem>()) Add(occupant);
+            int bare = 0;
+            foreach (var footprint in tile.OccupantTiles?.ToArray() ?? Array.Empty<FootprintTile>())
+            {
+                var owner = footprint?.GetComponentInParent<BuildableItem>();
+                if (owner != null) Add(owner); else bare++;
+            }
+            if (bare > 0) names.Add($"{bare} footprint tile(s) without an item");
+            return names.Count == 0 ? "nothing nameable" : string.Join(", ", names);
         }
 
         public void Dispose()

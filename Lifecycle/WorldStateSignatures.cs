@@ -22,7 +22,7 @@ namespace MapExpansions.Lifecycle
         {
             c.Id, c.Template, c.Resource, c.ResourceRoot, c.VisualOnly.ToString(), c.LightsOn?.ToString(), c.LightRange?.ToString("R", CultureInfo.InvariantCulture), c.LightIntensity?.ToString("R", CultureInfo.InvariantCulture), c.LightSwitch, c.Frame, P(c.At), c.Onto,
             V(c.OntoOffset), V(c.OntoRotation), N(c.Scale), c.OwnMesh.ToString(), c.IndependentMesh.ToString(), c.TemplateSide.ToString(),
-            c.Model, c.Collider.ToString(), c.Prefab, c.Obstacle?.ToString(), c.Added.ToString(), Join(c.Exclude),
+            c.Model, c.Collider.ToString(), c.Prefab, c.Obstacle?.ToString(), c.Added.ToString(), Join(c.Exclude), Join(c.Cuts.Select(B)),
             Join(c.Boxes.Select(b => Join(new[] { b.Id, b.Kind.ToString(), B(b.Box), b.Material, N(b.TileMetres) }))),
         }) + (c.Tilt == Vector3.zero ? "" : Separator + "tilt " + V(c.Tilt));
 
@@ -48,6 +48,14 @@ namespace MapExpansions.Lifecycle
         internal static string OfCut(ObjectRule r) => Join(new[]
         {
             r.Key, r.Side.ToString(), r.Name, r.Parent, r.Effect.ToString(), B(r.Area), Join(r.Openings.Select(B)),
+        });
+
+        /// <summary>The fields a hiding rule reads; equal signatures hold the same objects off.</summary>
+        internal static string OfHold(ObjectRule r) => Join(new[]
+        {
+            r.Key, r.Side.ToString(), r.Name, r.Parent, r.Effect.ToString(), B(r.Area), Join(r.Openings.Select(B)),
+            r.Bottom.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            r.TopShift.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
         });
 
         /// <summary>The copies whose blocks carry surfaces of this extension.</summary>

@@ -1,5 +1,6 @@
 #if DEBUG
 using System.Collections;
+using System.Collections.Generic;
 using HarmonyLib;
 using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.PlayerScripts;
@@ -8,6 +9,7 @@ using MelonLoader;
 using UnityEngine;
 using UnityEngine.AI;
 using static MapExpansions.Debug.DevConsole;
+using NpcBehaviour = Il2CppScheduleOne.NPCs.Behaviour.Behaviour;
 
 namespace MapExpansions.Debug
 {
@@ -100,15 +102,57 @@ namespace MapExpansions.Debug
             var sched = npc.GetComponentInChildren<NPCScheduleManager>(true);
             if (sched != null) sched.DisableSchedule();
             else Core.Log.Warning($"[dev] mxnav walk: {npc.ID} has no schedule manager; its behaviour may override the walk");
+            // Behaviours run beside the schedule: an employee's wait behaviour sends him back to his place whenever he is not
+            // moving, and after five failed path requests it warps him there. The walk switches every enabled behaviour off
+            // and back on when it ends.
+            var paused = new List<NpcBehaviour>();
+            foreach (var b in npc.GetComponentsInChildren<NpcBehaviour>(true))
+            {
+                if (b == null || !b.Enabled) continue;
+                b.Disable_Networked(null);
+                paused.Add(b);
+            }
             Watched = npc;
             WatchedWarps = 0;
-            npc.Movement.SetDestination(target);
-            Core.Log.Msg($"[dev] mxnav walk: {npc.ID} from {npc.transform.position} to {target}, schedule off");
-            MelonCoroutines.Start(Watch(npc, target));
+            Core.Log.Msg($"[dev] mxnav walk: {npc.ID} from {npc.transform.position} to {target}, schedule off, {paused.Count} behaviour(s) off");
+            MelonCoroutines.Start(Watch(npc, target, paused));
         }
 
-        private static IEnumerator Watch(NPC npc, Vector3 target)
+        private static void Resume(NPC npc, List<NpcBehaviour> paused)
         {
+            int resumed = 0;
+            foreach (var b in paused)
+            {
+                if (b == null) continue;
+                b.Enable_Networked();
+                resumed++;
+            }
+            Core.Log.Msg($"[dev] mxnav walk: {(npc != null ? npc.ID : "NPC gone")}, {resumed} of {paused.Count} behaviour(s) back on");
+        }
+
+        private static string AgentDetail(NPC npc)
+        {
+            var agent = npc.Movement._agent;
+            if (agent == null) return "no agent";
+            var filter = new NavMeshQueryFilter { agentTypeID = agent.agentTypeID, areaMask = agent.areaMask };
+            bool sampled = NavMesh.SamplePosition(npc.transform.position, out NavMeshHit hit, 1f, filter);
+            return $"onLink={agent.isOnOffMeshLink} path={agent.pathStatus} hasPath={agent.hasPath} pending={agent.pathPending} " +
+                   $"next={agent.nextPosition} mesh={(sampled ? $"{hit.distance:0.00} m" : "none within 1 m")} moving={npc.Movement.IsMoving}";
+        }
+
+        private static IEnumerator Watch(NPC npc, Vector3 target, List<NpcBehaviour> paused)
+        {
+            // The behaviour that was active pauses on the next frame and stops the agent; the walk starts after that.
+            yield return null;
+            yield return null;
+            if (npc == null)
+            {
+                Core.Log.Warning("[dev] mxnav walk: NPC gone before the walk started");
+                Resume(null, paused);
+                yield break;
+            }
+            npc.Movement.SetDestination(target);
+            Core.Log.Msg($"[dev] mxnav walk: {npc.ID} destination set, {AgentDetail(npc)}");
             Vector3 last = npc.transform.position;
             float start = Time.time, lastLog = 0f, maxStep = 0f, travelled = 0f;
             while (npc != null && Watched == npc && Time.time - start < 600f)
@@ -121,20 +165,24 @@ namespace MapExpansions.Debug
                 if (step > maxStep) maxStep = step;
                 if (step > 3f) Core.Log.Warning($"[dev] mxnav walk: {npc.ID} jumped {step:0.0} m in one frame at {last} -> {p}");
                 last = p;
-                var agent = npc.Movement._agent;
                 if (Time.time - lastLog > 3f)
                 {
                     lastLog = Time.time;
-                    Core.Log.Msg($"[dev] mxnav walk: {npc.ID} at {p}, {Vector3.Distance(p, target):0} m left, " +
-                                 $"onLink={agent?.isOnOffMeshLink} path={agent?.pathStatus} hasPath={agent?.hasPath} moving={npc.Movement.IsMoving}");
+                    Core.Log.Msg($"[dev] mxnav walk: {npc.ID} at {p}, {Vector3.Distance(p, target):0} m left, {AgentDetail(npc)}");
                 }
                 if (Vector3.Distance(p, target) < 2f)
                 {
-                    Core.Log.Msg($"[dev] mxnav walk: {npc.ID} arrived after {Time.time - start:0} s, {travelled:0} m, largest step {maxStep:0.00} m, warps {WatchedWarps}");
+                    Core.Log.Msg($"[dev] mxnav walk: {npc.ID} arrived after {Time.time - start:0} s, {travelled:0} m, largest step {maxStep:0.00} m, warps {WatchedWarps}, {AgentDetail(npc)}");
+                    // A walk that is over stops reporting warps; later warps of this NPC belong to its own routine.
+                    if (Watched == npc) Watched = null;
+                    Resume(npc, paused);
                     yield break;
                 }
             }
-            Core.Log.Warning($"[dev] mxnav walk: watch ended without arrival after {Time.time - start:0} s, {travelled:0} m, largest step {maxStep:0.00} m, warps {WatchedWarps}");
+            if (Watched == npc) Watched = null;
+            Core.Log.Warning($"[dev] mxnav walk: watch ended without arrival after {Time.time - start:0} s, {travelled:0} m, largest step {maxStep:0.00} m, warps {WatchedWarps}" +
+                             (npc != null ? ", " + AgentDetail(npc) : ", NPC gone"));
+            Resume(npc, paused);
         }
     }
 

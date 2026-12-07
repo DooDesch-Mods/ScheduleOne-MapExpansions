@@ -4,6 +4,7 @@ using Il2CppFishNet.Object;
 using Il2CppFishNet.Observing;
 using Il2CppScheduleOne.Map;
 using Il2CppScheduleOne.Misc;
+using MapExpansions.Connections;
 using MapExpansions.Lifecycle;
 using MelonLoader;
 using UnityEngine;
@@ -382,6 +383,7 @@ namespace MapExpansions.World
                 if (surfaces != null && !reserve) SwitchedLamps.Follow($"'{b.Id}' {owner} '{d.Id}'", b.Id, owner, go, d.LightSwitch, surfaces);
                 if (!d.VisualOnly) LocalSwitches(b, d, owner, go);
                 if (!d.VisualOnly) Draggables(b, d, owner, keyScope, go);
+                if (!d.VisualOnly) DropSurfaces(b, d, owner, go);
             }
             catch { Object.DestroyImmediate(go); throw; }
             go.transform.SetPositionAndRotation(pose.GetColumn(3), pose.rotation);
@@ -400,7 +402,9 @@ namespace MapExpansions.World
                 Core.Log.Error($"copies: '{b.Id}' {owner} '{d.Id}': {copyLights.Length} lamps in the copy against {srcLights.Length} in {d.Source}; " +
                                "no lamp of it follows opening hours");
             Trim(b, d, owner, go);
+            CutLook(b, d, owner, go, move, assets);
             AddPanels(b, d, owner, go, move, assets);
+            CountMeshUsers(b, d, owner, go);
             built.ZoneLights.RemoveAll(l => l == null);
             var nobs = go.GetComponentsInChildren<NetworkObject>(true);
             // Outermost first; a networked object inside another one goes along with it.
@@ -640,6 +644,93 @@ namespace MapExpansions.World
             return ids;
         }
 
+        /// <summary>
+        /// Counts the copy's meshes as users in the scene index. A part the copy shares with the original draws the
+        /// original's mesh, and a later expansion's build-time cut or clearing carves a mesh in place when the index counts
+        /// one user; counted, it clones the mesh first, so the hole stays out of the copy.
+        /// </summary>
+        private static void CountMeshUsers(BuiltExpansion b, CopyDefinition d, string owner, GameObject go)
+        {
+            var users = BuildPipeline.Index?.MeshUsers;
+            if (users == null)
+            {
+                Core.Log.Msg($"copies: '{b.Id}' {owner} '{d.Id}': no scene index; its meshes are not counted as users");
+                return;
+            }
+            foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+                users.TryGetValue(mesh.Pointer, out int n);
+                users[mesh.Pointer] = n + 1;
+            }
+        }
+
+        /// <summary>
+        /// Cuts <see cref="CopyDefinition.Cuts"/> out of the placed copy's drawn meshes. A mesh the copy shares with the
+        /// original is cloned first, so the original keeps its triangles.
+        /// </summary>
+        private static void CutLook(BuiltExpansion b, CopyDefinition d, string owner, GameObject go, Matrix4x4 move, List<Object> assets)
+        {
+            var areas = d.Cuts.Where(c => c.size != Vector3.zero).ToList();
+            if (areas.Count == 0) return;
+            var scale = move.lossyScale;
+            var boxes = areas.Select(a => new OrientedBox(move.MultiplyPoint3x4(a.center), move.rotation, Vector3.Scale(a.extents, scale))).ToArray();
+            var boxBounds = boxes.Select(box => WorldBounds(new Bounds(Vector3.zero, box.Half * 2f), Matrix4x4.TRS(box.Center, box.Rotation, Vector3.one))).ToArray();
+            var reach = new int[boxes.Length];
+            // Only the meshes made for this copy (independent meshes) are cut in place. Any other mesh can also be drawn by
+            // the original or by another copy, so the carver clones it.
+            var ownMeshes = new HashSet<IntPtr>(assets.Where(a => a != null).Select(a => a.Pointer));
+            int ownedBefore = b.Owned.Count, carved = 0, triangles = 0, batched = 0, meshless = 0, outside = 0;
+            foreach (var mr in go.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr == null || !mr.enabled) continue;
+                if (mr.isPartOfStaticBatch) { batched++; continue; }
+                var filter = mr.GetComponent<MeshFilter>();
+                var mesh = filter != null ? filter.sharedMesh : null;
+                if (mesh == null) { meshless++; continue; }
+                // A part no cut box reaches keeps its mesh: the carver would clone it before it finds nothing to cut.
+                var world = WorldBounds(mesh.bounds, mr.transform.localToWorldMatrix);
+                bool hits = false;
+                for (int i = 0; i < boxes.Length; i++)
+                    if (world.Intersects(boxBounds[i])) { reach[i]++; hits = true; }
+                if (!hits) { outside++; continue; }
+                var outcome = MeshCarver.CarveRenderer(mr, boxes, null, b, out int cut, mr.transform, ownMeshes);
+                if (outcome == MeshCarver.Outcome.Failed)
+                    Core.Log.Error($"copies: '{b.Id}' {owner} copy '{d.Id}': cutting '{mr.name}' failed; see the carver line above");
+                if (outcome != MeshCarver.Outcome.Carved) continue;
+                carved++;
+                triangles += cut;
+            }
+            assets.AddRange(b.Owned.Skip(ownedBefore));
+            if (batched > 0)
+                Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': {batched} parts drawn from a static batch are not cut; set independentMesh on the copy");
+            for (int i = 0; i < areas.Count; i++)
+                if (reach[i] == 0)
+                    Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': cut {i} ({areas[i].min} to {areas[i].max}) reaches no drawn part of the copy");
+            // The copy is still inactive here, and physics reports no bounds for an inactive collider; its shape gives them.
+            int colliders = go.GetComponentsInChildren<Collider>(true).Count(c => c != null && !c.isTrigger &&
+                                                                                 boxBounds.Any(box => SceneIndex.ColliderBounds(c).Intersects(box)));
+            if (colliders > 0)
+                Core.Log.Warning($"copies: '{b.Id}' {owner} copy '{d.Id}': {colliders} colliders reach into the cuts and stay whole");
+            Core.Log.Msg($"copies: '{b.Id}' {owner} copy '{d.Id}': {areas.Count} cuts took {triangles} triangles out of {carved} parts; " +
+                         $"{outside} parts lie outside every cut, {meshless} parts have no mesh");
+        }
+
+        private static Bounds WorldBounds(Bounds local, Matrix4x4 toWorld)
+        {
+            var c = toWorld.MultiplyPoint3x4(local.center);
+            var e = local.extents;
+            var x = toWorld.MultiplyVector(new Vector3(e.x, 0, 0));
+            var y = toWorld.MultiplyVector(new Vector3(0, e.y, 0));
+            var z = toWorld.MultiplyVector(new Vector3(0, 0, e.z));
+            var half = new Vector3(
+                Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x),
+                Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y),
+                Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z));
+            return new Bounds(c, half * 2f);
+        }
+
         private static void Trim(BuiltExpansion b, CopyDefinition d, string owner, GameObject go)
         {
             foreach (var path in d.Exclude)
@@ -714,6 +805,25 @@ namespace MapExpansions.World
                 drags[i].BakedGUID = guid.ToString();
                 Core.Log.Msg($"copies: '{b.Id}' {owner} '{d.Id}': draggable '{drags[i].name}' gets GUID {guid}");
             }
+        }
+
+        /// <summary>
+        /// A copied wall or collider block keeps the building surfaces of the original, with the original's baked GUID. The
+        /// copy's Awake registers that GUID again and takes it over, so items mounted on the original wall would load onto
+        /// the copy, and the copy has no parent property to place on. The copy drops these surfaces before it wakes; an
+        /// expansion declares the walls it wants to be placeable as PropertySurfaceDefinitions.
+        /// </summary>
+        private static void DropSurfaces(BuiltExpansion b, CopyDefinition d, string owner, GameObject go)
+        {
+            var surfaces = go.GetComponentsInChildren<Il2CppScheduleOne.Building.Surface>(true);
+            if (surfaces.Length == 0) return;
+            var names = new List<string>();
+            foreach (var surface in surfaces)
+            {
+                names.Add(surface.name);
+                Object.DestroyImmediate(surface);
+            }
+            Core.Log.Msg($"copies: '{b.Id}' {owner} '{d.Id}': drops {surfaces.Length} copied building surfaces ({string.Join(", ", names)}); declare a PropertySurfaceDefinition to place on the copy");
         }
 
         /// <summary>
@@ -1031,6 +1141,21 @@ namespace MapExpansions.World
             return null;
         }
 
+        /// <summary>The main-world objects these copies take as template or frame, as far as the lookup finds them.</summary>
+        internal static List<Transform> MainSources(IEnumerable<CopyDefinition> defs, MainLookup lookup)
+        {
+            var sources = new List<Transform>();
+            foreach (var d in defs)
+            {
+                if (d.TemplateSide != WorldSide.Main || string.IsNullOrEmpty(d.Template)) continue;
+                var src = Resolve(lookup.Found, d.Template);
+                if (src != null) sources.Add(src);
+                var frame = string.IsNullOrEmpty(d.Frame) ? null : Resolve(lookup.Found, d.Frame);
+                if (frame != null) sources.Add(frame);
+            }
+            return sources;
+        }
+
         private static Transform Resolve(Dictionary<string, Transform> found, string path)
         {
             if (!found.TryGetValue(FirstSegment(path), out var t) || t == null) return null;
@@ -1111,6 +1236,11 @@ namespace MapExpansions.World
                     go.name = p.Template.name;
                     go.transform.localScale = p.Scale;
                     go.SetActive(true);
+                    // A copied wall switch takes its kept state before the spawn: OnSpawnServer sends the state it has
+                    // then to every peer, the host's own client included, and would switch back a state set afterwards.
+                    var keptSwitch = go.GetComponentInChildren<ModularSwitch>(true);
+                    if (keptSwitch != null)
+                        CopySwitchStates.BeforeSpawn(p.Key, p.Expansion, p.CopyId, keptSwitch);
                     var nob = go.GetComponent<NetworkObject>();
                     InstanceFinder.ServerManager.Spawn(nob, null, default(Scene));
                     SpawnablePrefabs.RebuildObservers(nob);

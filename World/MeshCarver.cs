@@ -35,7 +35,11 @@ namespace MapExpansions.World
         /// Cuts a renderer's triangles that intersect any of the boxes. A static batch keeps its combined mesh: only the
         /// renderer's own index range is rewritten. A mesh that other renderers share is cloned first.
         /// </summary>
-        public static Outcome CarveRenderer(MeshRenderer mr, IReadOnlyList<OrientedBox> boxes, SceneIndex index, BuiltExpansion owner, out int cut, Transform patchParent = null)
+        /// <param name="ownMeshes">Without a scene index: the meshes made for this renderer's object alone, which are cut in
+        /// place. Every other mesh may also be drawn elsewhere (a clone an earlier rule gave a main-world renderer that the
+        /// copy was taken from), so it is cloned first.</param>
+        public static Outcome CarveRenderer(MeshRenderer mr, IReadOnlyList<OrientedBox> boxes, SceneIndex index, BuiltExpansion owner, out int cut, Transform patchParent = null,
+                                            ISet<IntPtr> ownMeshes = null)
         {
             cut = 0;
             var mf = mr.GetComponent<MeshFilter>();
@@ -61,8 +65,12 @@ namespace MapExpansions.World
                     return Outcome.Failed;
                 }
 
-                index.MeshUsers.TryGetValue(mesh.Pointer, out int users);
-                if (!batched && users > 1)
+                // Without a scene index only the meshes the caller made for this object are its own.
+                int users = 0;
+                bool shared = index != null
+                    ? index.MeshUsers.TryGetValue(mesh.Pointer, out users) && users > 1
+                    : ownMeshes == null || !ownMeshes.Contains(mesh.Pointer);
+                if (!batched && shared)
                 {
                     Mesh clone;
                     if (mesh.isReadable)
@@ -73,7 +81,7 @@ namespace MapExpansions.World
                     else
                     {
                         clone = CloneGpu(mesh, owner);
-                        Core.Log.Msg($"carve: '{Path(mr.transform)}' shares the unreadable mesh '{mesh.name}' with {users - 1} other renderers; " +
+                        Core.Log.Msg($"carve: '{Path(mr.transform)}' shares the unreadable mesh '{mesh.name}' with " + (index != null ? $"{users - 1} other renderers" : "its original") + "; " +
                                      "it gets a copy from the GPU buffers");
                     }
                     mf.sharedMesh = clone;
@@ -82,10 +90,12 @@ namespace MapExpansions.World
 
                 var materials = mr.sharedMaterials.ToArray();
                 var patch = new MeshPatch(boxes, materials.Length);
+                Bounds? kept;
                 cut = mesh.isReadable && !batched
-                    ? CarveCpu(mesh, toWorld, boxes, patch)
-                    : CarveGpu(mesh, first, count, toWorld, boxes, Path(mr.transform), patch);
+                    ? CarveCpu(mesh, toWorld, boxes, patch, out kept)
+                    : CarveGpu(mesh, first, count, toWorld, boxes, Path(mr.transform), patch, out kept);
                 if (cut == 0) return Outcome.Untouched;
+                FitBounds(mr, mesh, batched, kept, owner);
                 if (patch.Capped)
                     Core.Log.Warning($"carve: '{Path(mr.transform)}' patch stopped at {patch.Pieces} pieces; part of the hole stays open");
                 if (patch.Build(mr, materials, owner, $"MapExpansions patch {mr.name}", patchParent) != null)
@@ -271,6 +281,12 @@ namespace MapExpansions.World
         /// <summary>The first texture coordinates of vertices start..start+count-1; null when the mesh has none.</summary>
         private static Vector2[] ReadUv(Mesh mesh, int start, int count, string what)
         {
+            // A mesh without a first texture channel samples one texel in the original as well, so the copy loses nothing.
+            if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0))
+            {
+                Core.Log.Msg($"carve: '{what}' copies '{mesh.name}', which has no texture coordinates; the copy draws like the original");
+                return null;
+            }
             var uv = new Vector2[count];
             if (mesh.isReadable)
             {
@@ -293,8 +309,47 @@ namespace MapExpansions.World
             return uv;
         }
 
-        private static int CarveCpu(Mesh mesh, Matrix4x4 toWorld, IReadOnlyList<OrientedBox> boxes, MeshPatch patch)
+        /// <summary>
+        /// A cut keeps the mesh's old bounds, so the renderer still reports the cut-away part: a check that reads the bounds
+        /// sees a corner that is no longer drawn, and culling keeps the part alive for it. The bounds are fitted to the
+        /// kept triangles, but only on a mesh the build owns (a clone): an original's bounds stay, since a revert only
+        /// writes its triangles back. A static batch's combined mesh serves other renderers and stays as it is.
+        /// </summary>
+        private static void FitBounds(MeshRenderer mr, Mesh mesh, bool batched, Bounds? kept, BuiltExpansion owner)
         {
+            if (batched) return;
+            if (!owner.Owned.Any(o => o != null && o.Pointer == mesh.Pointer))
+            {
+                Core.Log.Msg($"carve: '{Path(mr.transform)}' keeps the bounds of '{mesh.name}'; the mesh is the original's");
+                return;
+            }
+            try
+            {
+                // Nothing kept: the part draws nothing, and its bounds shrink to a point, so a check skips it.
+                mesh.bounds = kept ?? new Bounds(mesh.bounds.center, Vector3.zero);
+                if (kept == null) Core.Log.Msg($"carve: '{Path(mr.transform)}' draws nothing of '{mesh.name}' after the cut");
+            }
+            catch (Exception e)
+            {
+                Core.Log.Warning($"carve: '{Path(mr.transform)}' keeps the old bounds of '{mesh.name}': {e.Message}");
+            }
+        }
+
+        /// <summary>Grows <paramref name="b"/> by one local point.</summary>
+        private static void Grow(ref Bounds? b, Vector3 p)
+        {
+            if (b == null) b = new Bounds(p, Vector3.zero);
+            else
+            {
+                var g = b.Value;
+                g.Encapsulate(p);
+                b = g;
+            }
+        }
+
+        private static int CarveCpu(Mesh mesh, Matrix4x4 toWorld, IReadOnlyList<OrientedBox> boxes, MeshPatch patch, out Bounds? kept)
+        {
+            kept = null;
             var verts = mesh.vertices;
             var world = new Vector3[verts.Length];
             for (int i = 0; i < verts.Length; i++) world[i] = toWorld.MultiplyPoint3x4(verts[i]);
@@ -342,6 +397,9 @@ namespace MapExpansions.World
                     keep.Add(tris[t]);
                     keep.Add(tris[t + 1]);
                     keep.Add(tris[t + 2]);
+                    Grow(ref kept, verts[tris[t]]);
+                    Grow(ref kept, verts[tris[t + 1]]);
+                    Grow(ref kept, verts[tris[t + 2]]);
                 }
                 if (keep.Count != tris.Length)
                 {
@@ -354,8 +412,9 @@ namespace MapExpansions.World
         }
 
         private static int CarveGpu(Mesh mesh, int first, int count, Matrix4x4 toWorld, IReadOnlyList<OrientedBox> boxes, string what,
-            MeshPatch patch)
+            MeshPatch patch, out Bounds? kept)
         {
+            kept = null;
             bool wide = mesh.indexFormat == IndexFormat.UInt32;
             var parts = new List<Part>();
             int minV = int.MaxValue, maxV = int.MinValue;
@@ -375,6 +434,7 @@ namespace MapExpansions.World
             }
             if (parts.Count == 0) return 0;
             var world = ReadPositions(mesh, minV, maxV - minV + 1, toWorld);
+            var toLocal = toWorld.inverse;
             Vector4[] normals = null, uv = null, uv2 = null, colors = null;
             bool attributesRead = false;
 
@@ -387,7 +447,13 @@ namespace MapExpansions.World
                 {
                     int a = p.Indices[t], b = p.Indices[t + 1], c = p.Indices[t + 2];
                     if (a == b && b == c) continue;
-                    if (!Hits(world[a + p.BaseVertex - minV], world[b + p.BaseVertex - minV], world[c + p.BaseVertex - minV], boxes)) continue;
+                    if (!Hits(world[a + p.BaseVertex - minV], world[b + p.BaseVertex - minV], world[c + p.BaseVertex - minV], boxes))
+                    {
+                        Grow(ref kept, toLocal.MultiplyPoint3x4(world[a + p.BaseVertex - minV]));
+                        Grow(ref kept, toLocal.MultiplyPoint3x4(world[b + p.BaseVertex - minV]));
+                        Grow(ref kept, toLocal.MultiplyPoint3x4(world[c + p.BaseVertex - minV]));
+                        continue;
+                    }
                     if (p.Sub < patch.Submeshes)
                     {
                         if (!attributesRead)
@@ -646,6 +712,13 @@ namespace MapExpansions.World
                 foreach (var p in patch.Positions) verts.Add(toLocal.MultiplyPoint3x4(p));
                 foreach (int i in patch.Indices(0)) keep.Add(first + i);
                 Core.Log.Msg($"carve: collider '{Path(mc.transform)}' {cut} cut triangles kept outside the connection in {patch.Pieces} pieces");
+                // A collider that lies wholly inside the boxes keeps no triangle, and Unity refuses an empty collider mesh.
+                if (keep.Count == 0)
+                {
+                    mc.enabled = false;
+                    Core.Log.Msg($"carve: collider '{Path(mc.transform)}' lies wholly inside the connection; it is switched off");
+                    return Outcome.Carved;
+                }
                 var copy = owner.Own(new Mesh { name = mesh.name + " (MapExpansions collider)" });
                 if (verts.Count > 65535) copy.indexFormat = IndexFormat.UInt32;
                 copy.vertices = verts.ToArray();

@@ -37,8 +37,9 @@ namespace MapExpansions
         public float? LightIntensity { get; set; }
 
         /// <summary>
-        /// Path of a main-world ModularSwitch. The copy's lamps and their glowing surfaces then follow that switch on
-        /// every peer, starting from its current state; a visual-only copy has no lamp script the switch could reach.
+        /// Path of a main-world ModularSwitch, or of a main-world lamp with a ToggleableLight (a walkway light its timer
+        /// turns on). The copy's lamps and their glowing surfaces then follow that switch or lamp on every peer, starting
+        /// from its current state; a visual-only copy has no lamp script the switch could reach.
         /// "copy:&lt;id&gt;" names a networked copy of a ModularSwitch in the same world state instead (VisualOnly=false),
         /// so a new room gets a wall switch of its own; the lamps follow it once the host has spawned it.
         /// </summary>
@@ -85,6 +86,13 @@ namespace MapExpansions
 
         /// <summary>Paths below the template that are left out of the copy, such as a door to a room the expansion lacks.</summary>
         public List<string> Exclude { get; private set; } = new();
+
+        /// <summary>
+        /// Areas taken out of the copy's look, in the main world's coordinates like the template: every drawn triangle
+        /// that reaches into one is dropped and its part outside is drawn again. Colliders are not cut. A part drawn
+        /// from a static batch is cut only when the copy has <see cref="IndependentMesh"/>.
+        /// </summary>
+        public List<Bounds> Cuts { get; private set; } = new();
 
         /// <summary>
         /// Boxes added to the copy, in the main world's coordinates like the template: panels with a loaded material for
@@ -137,6 +145,7 @@ namespace MapExpansions
         {
             var c = (CopyDefinition)MemberwiseClone();
             c.Exclude = new List<string>(Exclude);
+            c.Cuts = new List<Bounds>(Cuts);
             c.Boxes = Boxes.Select(b => b.Clone()).ToList();
             return c;
         }

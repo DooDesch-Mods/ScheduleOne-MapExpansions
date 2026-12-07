@@ -19,6 +19,7 @@ namespace MapExpansions.Lifecycle
             internal readonly List<ObjectRule> Rules = new();
             internal readonly List<StateCuts.Lease> Cuts = new();
             internal readonly List<StateDetails.Lease> Details = new();
+            internal readonly List<StateHoles.Lease> Holes = new();
             internal readonly List<StatePaint.Lease> Paints = new();
             internal readonly List<ObjectMoves.Lease> Moves = new();
             internal readonly List<MainCopies.Placed> Copies = new();
@@ -94,6 +95,15 @@ namespace MapExpansions.Lifecycle
                     }
                     catch (Exception e) { errors.Add(e); }
                 }
+                for (int i = Holes.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        Holes[i].Dispose();
+                        Holes.RemoveAt(i);
+                    }
+                    catch (Exception e) { errors.Add(e); }
+                }
                 for (int i = Paints.Count - 1; i >= 0; i--)
                 {
                     try
@@ -115,6 +125,7 @@ namespace MapExpansions.Lifecycle
                 }
                 for (int i = Rules.Count - 1; i >= 0; i--)
                 {
+                    if (carry.Rules.Any(k => ReferenceEquals(k.Current, Rules[i]))) continue;
                     try
                     {
                         // Only reversible rules pass validation, so -1 means this rule has nothing left to take back.
@@ -140,9 +151,24 @@ namespace MapExpansions.Lifecycle
             internal readonly List<PropertyExtensionLease> Properties = new();
             internal readonly List<MainCopies.Placed> Copies = new();
             internal readonly List<StateCuts.Lease> Cuts = new();
-            /// <summary>Source colliders the kept cuts switched off.</summary>
+            /// <summary>Hiding rules whose holds pass to the equal rule of the next state.</summary>
+            internal readonly List<KeptRule> Rules = new();
+            /// <summary>Source colliders the kept cuts and rules switched off.</summary>
             internal readonly HashSet<IntPtr> HeldColliders = new();
+            /// <summary>The main-world sources of the next state's new copies, when the plan already looked them up.</summary>
+            internal MainCopies.MainLookup Lookup;
+            /// <summary>The state <see cref="Lookup"/> was made for; a rollback to the previous state looks up its own.</summary>
+            internal WorldStateDefinition LookupState;
         }
+
+        private sealed class KeptRule
+        {
+            internal string Signature;
+            /// <summary>The rule that holds the objects now; it changes when a state takes the holds over.</summary>
+            internal ObjectRule Current;
+        }
+
+        private static readonly ObjectEffect[] HoldingEffects = { ObjectEffect.Hide, ObjectEffect.NoCollision, ObjectEffect.Remove };
 
         private static readonly Dictionary<string, string> Selections = new(StringComparer.Ordinal);
         private static readonly Dictionary<string, Applied> Active = new(StringComparer.Ordinal);
@@ -302,7 +328,7 @@ namespace MapExpansions.Lifecycle
             var ruleIds = new HashSet<string>();
             foreach (var rule in state.Rules)
             {
-                if (!ObjectRules.CanRevert(rule.Effect) && rule.Effect is not (ObjectEffect.Cut or ObjectEffect.CutCollision or ObjectEffect.ClearDetails or ObjectEffect.Paint)) errors.Add($"state '{state.Id}' uses irreversible rule {rule.Effect}");
+                if (!ObjectRules.CanRevert(rule.Effect) && rule.Effect is not (ObjectEffect.Cut or ObjectEffect.CutCollision or ObjectEffect.ClearDetails or ObjectEffect.Paint or ObjectEffect.CutHoles)) errors.Add($"state '{state.Id}' uses irreversible rule {rule.Effect}");
                 if (rule.Side != WorldSide.Main) errors.Add($"state '{state.Id}' rule must select the main world");
                 rule.Key = string.IsNullOrEmpty(rule.Id) ? rule.MadeId() : rule.Id;
                 if (!ruleIds.Add(rule.Key)) errors.Add($"state '{state.Id}' repeats rule '{rule.Key}'");
@@ -438,8 +464,84 @@ namespace MapExpansions.Lifecycle
                     foreach (var (collider, _, _, _) in lease.Colliders)
                         if (collider != null) carry.HeldColliders.Add(collider.Pointer);
                 }
+                KeepHoldingRules(previous, next, plan.Copies, carry);
             }
             return carry;
+        }
+
+        // Switching the same trees and walls on and off again cost about a second on every night between two build
+        // stages. A hiding rule that the next state has unchanged keeps its holds, unless a new copy of the next state
+        // copies an object it holds off: copies are taken from the main world as it stands.
+        private static void KeepHoldingRules(Applied previous, WorldStateDefinition next, IReadOnlyCollection<string> keptCopies, Carried carry)
+        {
+            var wanted = next.Rules.Where(r => HoldingEffects.Contains(r.Effect)).Select(WorldStateSignatures.OfHold).ToList();
+            if (wanted.Count == 0) return;
+            var fresh = next.Copies.Where(c => !keptCopies.Contains(c.Id)).ToList();
+            var dropped = previous.Cuts.Where(c => !carry.Cuts.Contains(c)).ToList();
+            HashSet<IntPtr> sources = null;
+            foreach (var rule in previous.Rules)
+            {
+                if (!HoldingEffects.Contains(rule.Effect)) continue;
+                string signature = WorldStateSignatures.OfHold(rule);
+                if (!wanted.Contains(signature)) continue;
+                var held = ObjectRules.Held(previous.Expansion.Id, rule);
+                // A cut that ran first switched the target off, so the rule only counts it (it does not hold it off itself).
+                // When that cut goes, it switches the target on again; the rule has to switch it off in the next state. A
+                // target the rule switched off before the cut stays off when the cut goes, so the rule keeps it.
+                var underDropped = held.FirstOrDefault(h => !ObjectRules.HoldsOff(h.Key) && dropped.Any(lease => lease.Holds(h.Key)));
+                if (underDropped.Key != IntPtr.Zero)
+                {
+                    Core.Log.Msg($"world state: '{previous.Expansion.Id}' rule '{rule.Key}' is applied again: a cut that goes with '{previous.State.Id}' holds " +
+                                 $"'{(underDropped.Target != null ? MeshCarver.Path(underDropped.Target.transform) : "a removed object")}' off");
+                    continue;
+                }
+                if (fresh.Count > 0)
+                {
+                    if (carry.Lookup == null)
+                    {
+                        carry.Lookup = MainCopies.LookupFor(fresh);
+                        carry.LookupState = next;
+                    }
+                    sources ??= new HashSet<IntPtr>(MainCopies.MainSources(fresh, carry.Lookup).Select(t => t.Pointer));
+                    var copied = held.FirstOrDefault(h => h.Target != null && UnderAny(h.Target.transform, sources)).Target;
+                    if (copied != null)
+                    {
+                        Core.Log.Msg($"world state: '{previous.Expansion.Id}' rule '{rule.Key}' is applied again: a new copy of '{next.Id}' copies '{MeshCarver.Path(copied.transform)}', which it holds off");
+                        continue;
+                    }
+                }
+                wanted.Remove(signature);
+                carry.Rules.Add(new KeptRule { Signature = signature, Current = rule });
+                foreach (var (key, _) in held)
+                    if (previous.DetachedColliders.Contains(key)) carry.HeldColliders.Add(key);
+            }
+        }
+
+        private static bool UnderAny(Transform t, HashSet<IntPtr> roots)
+        {
+            for (var p = t; p != null; p = p.parent)
+                if (roots.Contains(p.Pointer)) return true;
+            return false;
+        }
+
+        // Each kept rule's holds pass to the first equal rule of the state, before anything else is built, so a failed
+        // build removes them with the rest.
+        private static HashSet<ObjectRule> TakeKeptRules(Applied result, Carried carry)
+        {
+            var taken = new HashSet<ObjectRule>();
+            var b = result.Expansion;
+            foreach (var kept in carry.Rules)
+            {
+                var rule = result.State.Rules.FirstOrDefault(r => !taken.Contains(r) && HoldingEffects.Contains(r.Effect) &&
+                                                                  WorldStateSignatures.OfHold(r) == kept.Signature);
+                if (rule == null) throw new InvalidOperationException($"state '{result.State.Id}' has no rule for the kept rule '{kept.Current.Key}'");
+                if (!ObjectRules.Rekey(b.Id, kept.Current, rule))
+                    throw new InvalidOperationException($"state '{result.State.Id}': the kept rule '{kept.Current.Key}' holds nothing any more");
+                kept.Current = rule;
+                taken.Add(rule);
+                result.Rules.Add(rule);
+            }
+            return taken;
         }
 
         /// <summary>Fills a new state around what stands already. On an exception the caller removes what got built.</summary>
@@ -457,17 +559,24 @@ namespace MapExpansions.Lifecycle
             }
             // Kept extensions stay ahead of new ones: removal runs backwards, which frees appended dock slots first.
             result.Properties.AddRange(carry.Properties);
+            var takenRules = TakeKeptRules(result, carry);
 
             // Copy the original source state before rules hide or cut it. Rules use the existing main-world index.
             var fresh = state.Copies.Where(c => carry.Copies.All(k => k.Built.Def.Id != c.Id)).ToList();
-            var lookup = fresh.Count > 0 ? MainCopies.LookupFor(fresh) : null;
+            var lookup = fresh.Count == 0 ? null
+                : carry.Lookup != null && ReferenceEquals(carry.LookupState, state) ? carry.Lookup : MainCopies.LookupFor(fresh);
             long lookupMs = clock.ElapsedMilliseconds;
+            // The slow parts of a transition, for the split line after it.
+            var slow = new List<string>();
             foreach (var c in fresh)
             {
+                long copyAt = clock.ElapsedMilliseconds;
                 var placed = MainCopies.ApplyOne(b, c, $"state '{state.Id}'", owner, lookup);
                 if (placed == null) throw new InvalidOperationException($"state '{state.Id}' copy '{c.Id}' was not built; see copy error above");
                 placed.StateSignature = WorldStateSignatures.Of(c);
                 result.Copies.Add(placed);
+                long copyMs = clock.ElapsedMilliseconds - copyAt;
+                if (copyMs >= 15) slow.Add($"copy {c.Id} {copyMs}");
             }
             long copiesMs = clock.ElapsedMilliseconds;
 
@@ -476,9 +585,23 @@ namespace MapExpansions.Lifecycle
             result.DetachedColliders.UnionWith(carry.HeldColliders);
             var keptCuts = new List<StateCuts.Lease>(carry.Cuts);
             // A full pass over the world for every rule would stall the game for seconds on each state change.
-            var mainNearby = state.Rules.Count > 0 && BuildPipeline.Index != null ? new SceneIndex.AreaSnapshot(BuildPipeline.Index.Main) : null;
+            var mainNearby = state.Rules.Count > 0 && BuildPipeline.Index != null ? BuildPipeline.Index.MainSnapshot() : null;
+            slow.Add($"bounds snapshot {clock.ElapsedMilliseconds - copiesMs}");
             foreach (var r in state.Rules)
             {
+                long ruleAt = clock.ElapsedMilliseconds;
+                try { ApplyRule(r); }
+                finally
+                {
+                    long ruleMs = clock.ElapsedMilliseconds - ruleAt;
+                    if (ruleMs >= 15) slow.Add($"{r.Effect} {r.Key} {ruleMs}");
+                }
+            }
+            long rulesOnlyMs = clock.ElapsedMilliseconds;
+
+            void ApplyRule(ObjectRule r)
+            {
+                if (takenRules.Contains(r)) return;
                 if (r.Effect is ObjectEffect.Cut or ObjectEffect.CutCollision)
                 {
                     string signature = WorldStateSignatures.OfCut(r);
@@ -487,22 +610,27 @@ namespace MapExpansions.Lifecycle
                     {
                         keptCuts.Remove(kept);
                         result.Cuts.Add(kept);
-                        continue;
+                        return;
                     }
-                    var lease = StateCuts.Apply(b, BuildPipeline.Index, r, offColliders);
+                    var lease = StateCuts.Apply(b, BuildPipeline.Index, r, offColliders, mainNearby);
                     lease.Signature = signature;
                     result.Cuts.Add(lease);
-                    continue;
+                    return;
                 }
                 if (r.Effect == ObjectEffect.ClearDetails)
                 {
                     result.Details.Add(StateDetails.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'"));
-                    continue;
+                    return;
+                }
+                if (r.Effect == ObjectEffect.CutHoles)
+                {
+                    StateHoles.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'", result.Holes);
+                    return;
                 }
                 if (r.Effect == ObjectEffect.Paint)
                 {
                     result.Paints.Add(StatePaint.Apply(b, BuildPipeline.Index, r, $"'{b.Id}/{state.Id}' rule '{r.Key}'"));
-                    continue;
+                    return;
                 }
                 result.Rules.Add(r);
                 ObjectRules.ApplyState(b, BuildPipeline.Index, r, offColliders, mainNearby);
@@ -518,6 +646,7 @@ namespace MapExpansions.Lifecycle
             }
             Physics.SyncTransforms();
             long rulesMs = clock.ElapsedMilliseconds;
+            slow.Add($"detach, moves and sync {rulesMs - rulesOnlyMs}");
 
             foreach (var p in state.PropertyExtensions)
                 if (carry.Properties.All(k => k.ExtensionId != p.Id)) result.Properties.Add(PropertyExtensions.Apply(b.Id, p));
@@ -543,7 +672,8 @@ namespace MapExpansions.Lifecycle
             }
             if (cover.HasValue) World.WeatherCover.AddState(CoverOwner(b, state), cover.Value);
             result.Timing = $"lookup {lookupMs} ms, {fresh.Count} copies {copiesMs - lookupMs} ms, {state.Rules.Count} rules {rulesMs - copiesMs} ms, " +
-                            $"properties {propertiesMs - rulesMs} ms, navigation {clock.ElapsedMilliseconds - propertiesMs} ms; kept {carry.Copies.Count} copies, {carry.Cuts.Count} cuts, {carry.Properties.Count} extensions";
+                            $"properties {propertiesMs - rulesMs} ms, navigation {clock.ElapsedMilliseconds - propertiesMs} ms; kept {carry.Copies.Count} copies, {carry.Cuts.Count} cuts, {carry.Rules.Count} rules, {carry.Properties.Count} extensions";
+            Core.Log.Msg($"world state: '{b.Id}/{state.Id}' time split (ms): {string.Join(", ", slow)}");
         }
 
         /// <summary>
@@ -781,6 +911,7 @@ namespace MapExpansions.Lifecycle
             UnplacedDormantLogged.Clear();
             StateCuts.Reset();
             StateDetails.Reset();
+            StateHoles.Reset();
             StatePaint.Reset();
             ColliderKeepAlive.Reset();
         }

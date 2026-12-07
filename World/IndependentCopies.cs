@@ -52,7 +52,7 @@ namespace MapExpansions.World
                         lod.renderers = renderers;
                         levels[level] = lod;
                     }
-                    group.SetLODs(levels);
+                    LodGroups.Set(group, levels);
                 }
                 dst.enabled = false;
                 Core.Log.Msg($"independent copy: '{src.name}' extracted {mesh.subMeshCount} selected submeshes, local bounds {mesh.bounds.size}");

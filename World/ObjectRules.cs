@@ -69,7 +69,7 @@ namespace MapExpansions.World
                     Cut(b, index, part, rule, area, offColliders, rule.Effect == ObjectEffect.Cut);
                     continue;
                 }
-                if (rule.Effect is ObjectEffect.ClearDetails or ObjectEffect.Paint)
+                if (rule.Effect is ObjectEffect.ClearDetails or ObjectEffect.Paint or ObjectEffect.CutHoles)
                 {
                     Core.Log.Error($"rules: '{b.Id}' {rule}: {rule.Effect} only works in a world state; nothing is changed");
                     continue;
@@ -124,9 +124,11 @@ namespace MapExpansions.World
                 {
                     // Bodies freeze before any selected collider is disabled.
                     if (stateRule && rule.Effect == ObjectEffect.Remove) HoldFullySelectedBodies(rec, part, rule, area);
+                    var taken = new List<string>();
                     foreach (var c in part.Colliders)
                     {
                         if (c == null || !SceneIndex.MatchesSelfOrAncestor(c.transform, rule, area)) continue;
+                        var bounds = c.bounds;
                         if (!Take(rec, c, c.enabled, v => c.enabled = v))
                         {
                             if (stateRule) offColliders.Add(c.Pointer);
@@ -134,7 +136,10 @@ namespace MapExpansions.World
                         }
                         offColliders.Add(c.Pointer);
                         colliders++;
+                        if (taken.Count < 12) taken.Add($"'{MeshCarver.Path(c.transform)}' {bounds.min.ToString("F2")}..{bounds.max.ToString("F2")}");
                     }
+                    // Names every collider a rule switched off, so a rule that reaches past its area shows in the log.
+                    if (taken.Count > 0) Core.Log.Msg($"rules: '{b.Id}' {rule}: colliders off: {string.Join("; ", taken)}");
                 }
                 foreach (var t in part.Terrains)
                 {
@@ -449,6 +454,28 @@ namespace MapExpansions.World
         /// <summary>How many hiding rules are applied and how many components they hold off, for checks.</summary>
         internal static (int rules, int held) Counts(string expansionId) =>
             (Records.Count(r => r.ExpansionId == expansionId), Holds.Count);
+
+        /// <summary>The components a hiding rule counts as holding off, with their keys; empty when it is not applied.</summary>
+        internal static List<(IntPtr Key, Component Target)> Held(string expansionId, ObjectRule rule)
+        {
+            var held = new List<(IntPtr, Component)>();
+            var rec = Records.FirstOrDefault(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, rule));
+            if (rec == null) return held;
+            foreach (var key in rec.Keys) held.Add((key, Holds.TryGetValue(key, out var h) && h.Target != null ? h.Target.TryCast<Component>() : null));
+            return held;
+        }
+
+        /// <summary>
+        /// Hands an applied hiding rule's holds to an equal rule of the next world state, so the objects stay off without
+        /// being switched on and off again. False when <paramref name="from"/> is not applied.
+        /// </summary>
+        internal static bool Rekey(string expansionId, ObjectRule from, ObjectRule to)
+        {
+            var rec = Records.FirstOrDefault(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, from));
+            if (rec == null) return false;
+            rec.Rule = to;
+            return true;
+        }
 
         internal static int AppliedTargets(string expansionId, ObjectRule rule) =>
             Records.Where(r => r.ExpansionId == expansionId && ReferenceEquals(r.Rule, rule)).Sum(r => r.Keys.Count) +
@@ -1014,19 +1041,54 @@ namespace MapExpansions.World
             return m;
         }
 
-        /// <summary>A loaded material by name, or null; the first found is kept for later calls while it lives.</summary>
+        /// <summary>
+        /// A loaded material by name, or null; the one found is kept for later calls while it lives. The game ships
+        /// several materials under one name (two named "Brick": the motel's textured red brick and a flat one without
+        /// a texture), and the load order decides which comes first. Among same-named materials the first with a main
+        /// texture wins, so a name always means the textured surface when there is one.
+        /// </summary>
         internal static Material LoadedMaterial(string name)
         {
             if (LiningMaterials.TryGetValue(name, out var known) && known != null) return known;
+            Material first = null, textured = null;
+            Texture texture = null;
+            var count = 0;
             foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<Material>()))
             {
                 var m = o.TryCast<Material>();
                 if (m == null || m.name != name) continue;
-                LiningMaterials[name] = m;
-                return m;
+                count++;
+                first ??= m;
+                if (textured != null) continue;
+                var t = MainTextureOf(m);
+                if (t != null) { textured = m; texture = t; }
+            }
+            var chosen = textured ?? first;
+            if (chosen == null) return null;
+            if (count > 1)
+                Core.Log.Msg($"rules: {count} loaded materials are named '{name}'; using the one " +
+                             (textured != null ? $"with texture '{texture.name}'" : "found first, none has a texture"));
+            LiningMaterials[name] = chosen;
+            return chosen;
+        }
+
+        /// <summary>
+        /// The base texture of a material, or null. Reads only properties its shader has: Material.mainTexture on a
+        /// shader without one (the game's world-space UV graphs) writes a Unity error to the log for every call.
+        /// </summary>
+        private static Texture MainTextureOf(Material m)
+        {
+            foreach (var property in MainTextureProperties)
+            {
+                if (!m.HasTexture(property)) continue;
+                var t = m.GetTexture(property);
+                if (t != null) return t;
             }
             return null;
         }
+
+        /// <summary>URP Lit, legacy, and the game's world-space UV graphs (wallpaper, carpet, planks) keep it in _DiffuseTexture.</summary>
+        private static readonly string[] MainTextureProperties = { "_BaseMap", "_MainTex", "_DiffuseTexture" };
 
         /// <summary>A world box in the local space of <paramref name="t"/>, as the box around its eight corners there.</summary>
         private static Bounds LocalBox(Transform t, Bounds world)
