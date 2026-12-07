@@ -1,0 +1,7 @@
+{
+  "{0} (<PRICE>)": "{0}（<PRICE>）",
+  "I'd like to pawn something": "何かを質入れしたいです",
+  "I'd like a hair cut": "散髪をお願いしたいです",
+  "I'd like to purchase something": "何かを購入したいです",
+  "How often the source scene is captured in the menu. Values above 1 only test repeatability.": "メニューで元のシーンを撮影する頻度です。1を超える値は再現性のテストにのみ使います。"
+}

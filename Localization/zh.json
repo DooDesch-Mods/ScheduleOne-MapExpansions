@@ -1,0 +1,7 @@
+{
+  "{0} (<PRICE>)": "{0}（<PRICE>）",
+  "I'd like to pawn something": "我想典当点东西",
+  "I'd like a hair cut": "我想理发",
+  "I'd like to purchase something": "我想买点东西",
+  "How often the source scene is captured in the menu. Values above 1 only test repeatability.": "菜单中源场景的截取频率。大于 1 的值仅用于测试重复性。"
+}

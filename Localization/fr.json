@@ -1,0 +1,7 @@
+{
+  "{0} (<PRICE>)": "{0} (<PRICE>)",
+  "I'd like to pawn something": "J'aimerais mettre quelque chose en gage",
+  "I'd like a hair cut": "J'aimerais me faire couper les cheveux",
+  "I'd like to purchase something": "J'aimerais acheter quelque chose",
+  "How often the source scene is captured in the menu. Values above 1 only test repeatability.": "Fréquence de capture de la scène source dans le menu. Les valeurs au-dessus de 1 servent seulement à tester la répétabilité."
+}
