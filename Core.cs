@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using MapExpansions.Lifecycle;
 using MapExpansions.Source;
 using MelonLoader;
@@ -18,7 +19,7 @@ namespace MapExpansions
             Log = LoggerInstance;
             var cat = MelonPreferences.CreateCategory("MapExpansions");
             CaptureCycles = cat.CreateEntry("CaptureCycles", 1,
-                description: "How often the source scene is captured in the menu. Values above 1 only test repeatability.");
+                description: L10n.T("How often the source scene is captured in the menu. Values above 1 only test repeatability."));
             // MelonLoader has already applied the [HarmonyPatch] classes; a second PatchAll would run every patch twice.
             Log.Msg($"initialized; {HarmonyInstance.GetPatchedMethods().Count()} methods patched");
         }

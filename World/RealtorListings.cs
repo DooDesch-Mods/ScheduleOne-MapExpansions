@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppScheduleOne.Dialogue;
@@ -71,7 +72,7 @@ namespace MapExpansions.World
             var choice = template.GetCopy();
             choice.Guid = Places.StableGuid(expansionId, "realtor-choice", d.Id).ToString();
             choice.ChoiceLabel = d.Code;
-            choice.ChoiceText = string.IsNullOrEmpty(d.RealtorText) ? $"{d.Name} (<PRICE>)" : d.RealtorText;
+            choice.ChoiceText = string.IsNullOrEmpty(d.RealtorText) ? L10n.T("{0} (<PRICE>)", d.Name) : L10n.TFor(Lifecycle.Registry.OwnerOf(expansionId), d.RealtorText);
 
             // The new property goes before the last choice, which closes the list.
             int at = Math.Max(0, choices.Length - 1);
