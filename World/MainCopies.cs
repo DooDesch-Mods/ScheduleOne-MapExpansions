@@ -404,6 +404,7 @@ namespace MapExpansions.World
             Trim(b, d, owner, go);
             CutLook(b, d, owner, go, move, assets);
             AddPanels(b, d, owner, go, move, assets);
+            CountMeshUsers(b, d, owner, go);
             built.ZoneLights.RemoveAll(l => l == null);
             var nobs = go.GetComponentsInChildren<NetworkObject>(true);
             // Outermost first; a networked object inside another one goes along with it.
@@ -641,6 +642,28 @@ namespace MapExpansions.World
             }
             if (zones == 0) Core.Log.Warning("copies: the main world has no access zone; no copied lamp follows opening hours");
             return ids;
+        }
+
+        /// <summary>
+        /// Counts the copy's meshes as users in the scene index. A part the copy shares with the original draws the
+        /// original's mesh, and a later expansion's build-time cut or clearing carves a mesh in place when the index counts
+        /// one user; counted, it clones the mesh first, so the hole stays out of the copy.
+        /// </summary>
+        private static void CountMeshUsers(BuiltExpansion b, CopyDefinition d, string owner, GameObject go)
+        {
+            var users = BuildPipeline.Index?.MeshUsers;
+            if (users == null)
+            {
+                Core.Log.Msg($"copies: '{b.Id}' {owner} '{d.Id}': no scene index; its meshes are not counted as users");
+                return;
+            }
+            foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+                users.TryGetValue(mesh.Pointer, out int n);
+                users[mesh.Pointer] = n + 1;
+            }
         }
 
         /// <summary>
