@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.1] - 2026-12-08
+
+### Fixed
+- The temperature heatmap now colours floors an expansion adds outside the original property area, such as the Bungalow sunroom and deck.
+- The temperature heatmap shows on raised floors an expansion builds, such as the Bungalow storey and the Storage Unit upper floor.
+
 ## [1.8.0] - 2026-12-07
 
 ### Added
