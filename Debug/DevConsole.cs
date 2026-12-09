@@ -21,6 +21,8 @@ namespace MapExpansions.Debug
     ///
     /// mxstate                         state of every expansion, its connections, regions and navigation links
     /// mxpacing                        replay a worker's seam crossings and a pacing NPC's through the pacing warning
+    /// mxjoin hold seconds             host: a joining peer's snapshot acknowledgement counts only this long after its
+    ///                                 join began, as on a slow client (0 = off)
     /// mxwhere                         player position, region and the expansion under it
     /// mxtp x y z | id:location        teleport the player to a world point or to a named place of an expansion
     /// mxcam ex ey ez tx ty tz | off   park the camera at a world position looking at a world point
@@ -114,6 +116,10 @@ namespace MapExpansions.Debug
                 {
                     case "mxstate": State(); break;
                     case "mxpacing": NavLinks.PacingSelfTest(); break;
+                    case "mxjoin" when parts.Length > 2 && parts[1] == "hold":
+                        WorldStateReplication.DebugMinHold = F(parts[2]);
+                        Core.Log.Msg($"mxjoin: a join's acknowledgement counts {WorldStateReplication.DebugMinHold:0} s after the join began at the earliest");
+                        break;
                     case "mxwhere": Where(); break;
                     case "mxnpc" when parts.Length > 1: Npc(parts[1]); break;
                     case "mxtp": Tp(parts); break;

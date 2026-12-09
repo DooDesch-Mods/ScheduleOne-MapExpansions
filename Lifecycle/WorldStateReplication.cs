@@ -18,7 +18,22 @@ namespace MapExpansions.Lifecycle
             internal readonly List<ReplicationQueue.ReplicationRequest> Held = new();
             internal int Requests;
             internal string LastFailure;
+            internal double NextKeepAlive;
+            internal int KeepAlives;
+            internal bool KeepAliveFailed;
+#if DEBUG
+            internal long DeferredConfirm = -1;
+#endif
         }
+#if DEBUG
+        /// <summary>`mxjoin hold`: a join's acknowledgement counts only this long after the join began, as on a slow client.</summary>
+        internal static double DebugMinHold;
+#endif
+        // A joining client stops waiting 45 s after its replication began (JoinWindow). While its tasks are held, the
+        // host names this task every KeepAliveSeconds; ClientJoinWindow restarts the client's window on each name.
+        // Vanilla names its tasks after their type, so the loading screen reads "Syncing MapExpansions...".
+        private const string KeepAliveTask = "MapExpansions";
+        private const double KeepAliveSeconds = 2;
         private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
         private static readonly Dictionary<int, Gate> Gates = new();
         // Requests of connections that are gone. Vanilla drops an invalid request and cleans its bookkeeping.
@@ -50,6 +65,15 @@ namespace MapExpansions.Lifecycle
         }
         internal static bool Confirm(int peerId, long revision)
         {
+#if DEBUG
+            if (Gates.TryGetValue(peerId, out var slow) && !slow.Ack.EverConfirmed && revision == slow.Ack.Revision && Now - slow.Ack.Started < DebugMinHold)
+            {
+                slow.DeferredConfirm = revision;
+                Core.Log.Msg($"world state replication: mxjoin hold defers peer {peerId}'s acknowledgement of revision {revision} " +
+                             $"to {DebugMinHold:0} s after its join began ({Now - slow.Ack.Started:0.0} s now)");
+                return true;
+            }
+#endif
             if (!Gates.TryGetValue(peerId, out var gate) || !gate.Ack.Confirm(revision))
             { Core.Log.Warning($"world state replication: peer {peerId} acknowledgement {revision} does not match a pending live revision"); return false; }
             Core.Log.Msg($"world state replication: peer {peerId} confirmed revision {revision}; native replication released");
@@ -93,6 +117,17 @@ namespace MapExpansions.Lifecycle
                     gate.Held.Clear();
                     Dead.Add(pair.Key);
                 }
+#if DEBUG
+                else if (gate.DeferredConfirm >= 0)
+                {
+                    if (now - gate.Ack.Started < DebugMinHold) continue;
+                    long revision = gate.DeferredConfirm;
+                    gate.DeferredConfirm = -1;
+                    Core.Log.Msg($"world state replication: mxjoin hold ends for peer {pair.Key} after {now - gate.Ack.Started:0.0} s");
+                    if (!gate.Ack.Confirm(revision)) Core.Log.Error($"world state replication: deferred acknowledgement {revision} of peer {pair.Key} no longer matches revision {gate.Ack.Revision}");
+                    else Core.Log.Msg($"world state replication: peer {pair.Key} confirmed revision {revision}; native replication released");
+                }
+#endif
                 else if (gate.Ack.Confirmed)
                 {
                     Released.AddRange(gate.Held);
@@ -121,8 +156,41 @@ namespace MapExpansions.Lifecycle
             }
 
             foreach (var pair in Gates)
+            {
+#if DEBUG
+                // The peer already acknowledged; another request would only make it apply the same state again.
+                if (pair.Value.DeferredConfirm >= 0) continue;
+#endif
                 if (pair.Value.Ack.ShouldRequest(now)) Due.Add(pair.Key);
+            }
             foreach (int peer in Due) RequestSnapshot(peer, Gates[peer], now);
+
+            foreach (var pair in Gates)
+            {
+                var gate = pair.Value;
+                // Only a join waits on the window; after the first acknowledgement the client is already in the world.
+                if (gate.Ack.EverConfirmed || gate.Ack.Confirmed || gate.Ack.TimedOut || gate.Held.Count == 0 || now < gate.NextKeepAlive) continue;
+                gate.NextKeepAlive = now + KeepAliveSeconds;
+                KeepAlive(native, pair.Key, gate, now);
+            }
+        }
+
+        private static void KeepAlive(ReplicationQueue native, int peer, Gate gate, double now)
+        {
+            try
+            {
+                native.SetReplicationTask(gate.Connection, KeepAliveTask);
+                if (++gate.KeepAlives == 1)
+                    Core.Log.Msg($"world state replication: peer {peer}'s loading screen waits for its snapshot ACK ({gate.Held.Count} native tasks held); " +
+                                 $"a keepalive every {KeepAliveSeconds:0} s keeps vanilla's 45 s join limit from closing it");
+            }
+            catch (Exception e)
+            {
+                if (gate.KeepAliveFailed) return;
+                gate.KeepAliveFailed = true;
+                Core.Log.Warning($"world state replication: keepalive to peer {peer} failed after {now - gate.Ack.Started:0.0}s; " +
+                                 $"its load can finish 45 s after it began, with its world half replicated: {e}");
+            }
         }
 
         /// <summary>Earlier tasks go before new ones and keep their order. Each is taken off the list once it is back.</summary>

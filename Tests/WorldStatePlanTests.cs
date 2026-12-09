@@ -228,4 +228,32 @@ namespace MapExpansions.Tests
             Check.True(gate.ShouldRequest(55));
         }
     }
+
+    public static class JoinWindowTests
+    {
+        public static void EachNamedTaskRestartsTheWindow()
+        {
+            Check.Eq(30f, JoinWindow.Restart(10f, 10f, 30f));
+            Check.Eq(60f, JoinWindow.Restart(10f, 30f, 60f), "a held join keeps moving the start while the host sends");
+        }
+
+        public static void TheWindowNeverMovesBack()
+        {
+            Check.Eq(40f, JoinWindow.Restart(10f, 40f, 20f));
+        }
+
+        public static void TheWindowEndsAtTheCap()
+        {
+            float latest = 10f + JoinWindow.MaxSeconds - JoinWindow.VanillaSeconds;
+            Check.Eq(latest, JoinWindow.Restart(10f, 100f, 1000f), "the load ends at most MaxSeconds after the first start");
+            Check.False(JoinWindow.Capped(10f, latest - 0.1f));
+            Check.True(JoinWindow.Capped(10f, latest));
+        }
+
+        public static void VanillaWouldHaveClosedAfterItsLimit()
+        {
+            Check.False(JoinWindow.PastVanilla(10f, 54.9f));
+            Check.True(JoinWindow.PastVanilla(10f, 55f));
+        }
+    }
 }
