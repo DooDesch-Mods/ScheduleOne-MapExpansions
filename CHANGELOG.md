@@ -4,6 +4,15 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.2] - 2026-12-09
+
+### Fixed
+- A build stage that only adds or removes floor tiles or walls no longer needs the whole room empty. Only items on the tiles and walls that go have to move.
+
+### For mod authors
+- A world state may change an extension's `Tiles` and own `Surfaces` while grid, bounds, docks and fixtures stay. The extension is then reshaped in place.
+- A surface that only changes its box keeps its GUID and the items mounted on it.
+
 ## [1.8.1] - 2026-12-08
 
 ### Fixed
