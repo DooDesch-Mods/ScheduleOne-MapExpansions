@@ -27,6 +27,7 @@
     <Compile Include="..\Lifecycle\LayerMerge.cs" Link="modsrc\Lifecycle\LayerMerge.cs" />
     <Compile Include="..\Lifecycle\BoxDifference.cs" Link="modsrc\Lifecycle\BoxDifference.cs" />
     <Compile Include="..\Lifecycle\PeerWorldStateAck.cs" Link="modsrc\Lifecycle\PeerWorldStateAck.cs" />
+    <Compile Include="..\Lifecycle\JoinWindow.cs" Link="modsrc\Lifecycle\JoinWindow.cs" />
     <Compile Include="..\Lifecycle\NavigationAgentSelection.cs" Link="modsrc\Lifecycle\NavigationAgentSelection.cs" />
     <Compile Include="..\Lifecycle\DockIndexPolicy.cs" Link="modsrc\Lifecycle\DockIndexPolicy.cs" />
     <Compile Include="..\Lifecycle\SkippedParts.cs" Link="modsrc\Lifecycle\SkippedParts.cs" />
