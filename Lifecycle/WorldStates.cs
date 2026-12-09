@@ -37,6 +37,7 @@ namespace MapExpansions.Lifecycle
             {
                 var leaving = Properties.Where(p => !carry.Properties.Contains(p)).ToList();
                 foreach (var p in leaving) p.CheckRemovable();
+                foreach (var (lease, def) in carry.Reshapes) lease.CheckReshape(def);
                 PropertyDocks.CheckRemovalOrder(leaving.SelectMany(p => p.Docks));
             }
 
@@ -149,6 +150,8 @@ namespace MapExpansions.Lifecycle
         {
             internal static readonly Carried Nothing = new();
             internal readonly List<PropertyExtensionLease> Properties = new();
+            /// <summary>Kept extensions that the next state changes in their tiles or own surfaces, with that definition.</summary>
+            internal readonly List<(PropertyExtensionLease lease, PropertyExtensionDefinition def)> Reshapes = new();
             internal readonly List<MainCopies.Placed> Copies = new();
             internal readonly List<StateCuts.Lease> Cuts = new();
             /// <summary>Hiding rules whose holds pass to the equal rule of the next state.</summary>
@@ -443,12 +446,15 @@ namespace MapExpansions.Lifecycle
         {
             if (previous == null || next == null) return Carried.Nothing;
             var plan = WorldStatePlan.Plan(
-                previous.Properties.Select(p => new WorldStatePlan.Extension(p.ExtensionId, p.Signature, p.CarrierCopies, p.Damaged)),
+                // A half-built state reshapes nothing: its leases may stand half changed.
+                previous.Properties.Select(p => new WorldStatePlan.Extension(p.ExtensionId, p.Signature, p.CarrierCopies, p.Damaged, previous.Broken ? null : p.Frame)),
                 previous.Copies.Where(c => c.Built.Local != null).Select(c => new WorldStatePlan.Copy(c.Built.Def.Id, c.StateSignature)),
-                next.PropertyExtensions.Select(p => new WorldStatePlan.Extension(p.Id, WorldStateSignatures.Of(p), WorldStateSignatures.Carriers(p))),
+                next.PropertyExtensions.Select(p => new WorldStatePlan.Extension(p.Id, WorldStateSignatures.Of(p), WorldStateSignatures.Carriers(p), frame: WorldStateSignatures.Frame(p))),
                 next.Copies.Select(c => new WorldStatePlan.Copy(c.Id, WorldStateSignatures.Of(c))));
             var carry = new Carried();
             carry.Properties.AddRange(previous.Properties.Where(p => plan.Extensions.Contains(p.ExtensionId)));
+            foreach (var p in carry.Properties.Where(p => plan.Reshaped.Contains(p.ExtensionId)))
+                carry.Reshapes.Add((p, next.PropertyExtensions.First(d => d.Id == p.ExtensionId)));
             carry.Copies.AddRange(previous.Copies.Where(c => plan.Copies.Contains(c.Built.Def.Id)));
             // Cutting the same walls again took about half a second per rule on every night of a build stage. A cut
             // touches only main-world geometry and hangs its replacements on the expansion root, so it can stay.
@@ -649,7 +655,12 @@ namespace MapExpansions.Lifecycle
             slow.Add($"detach, moves and sync {rulesMs - rulesOnlyMs}");
 
             foreach (var p in state.PropertyExtensions)
-                if (carry.Properties.All(k => k.ExtensionId != p.Id)) result.Properties.Add(PropertyExtensions.Apply(b.Id, p));
+            {
+                var standing = carry.Properties.FirstOrDefault(k => k.ExtensionId == p.Id);
+                if (standing == null) result.Properties.Add(PropertyExtensions.Apply(b.Id, p));
+                // A kept lease built from another form of this extension changes in place; a rollback changes it back.
+                else if (standing.Signature != WorldStateSignatures.Of(p)) PropertyExtensions.Reshape(b.Id, standing, p);
+            }
             long propertiesMs = clock.ElapsedMilliseconds;
 
             if (state.NavigationBounds.HasValue)

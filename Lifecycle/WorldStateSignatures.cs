@@ -31,7 +31,21 @@ namespace MapExpansions.Lifecycle
             e.Id, e.PropertyCode, e.GridIndex.ToString(CultureInfo.InvariantCulture), e.GridOrigin.HasValue ? V(e.GridOrigin.Value) : "-",
             Join(e.Tiles.Select(t => (t.X, t.Y)).OrderBy(t => t.X).ThenBy(t => t.Y).Select(t => FormattableString.Invariant($"{t.X},{t.Y}"))),
             Join(e.Bounds.Select(B)),
-            Join(e.Surfaces.Select(s => Join(new[] { s.Id, s.CopyId, s.BoxId, B(s.Bounds), s.SurfaceType.ToString(), Join(s.ValidFaces.Select(f => f.ToString())) }))),
+            Join(e.Surfaces.Select(Of)),
+            Frame(e),
+        });
+
+        internal static string Of(PropertySurfaceDefinition s) =>
+            Join(new[] { s.Id, s.CopyId, s.BoxId, B(s.Bounds), s.SurfaceType.ToString(), Join(s.ValidFaces.Select(f => f.ToString())) });
+
+        /// <summary>
+        /// An extension without its tiles and surfaces: two definitions with the same frame differ only in what a lease can
+        /// change in place (see <see cref="World.PropertyExtensions.Reshape"/>).
+        /// </summary>
+        internal static string Frame(PropertyExtensionDefinition e) => Join(new[]
+        {
+            e.Id, e.PropertyCode, e.GridIndex.ToString(CultureInfo.InvariantCulture), e.GridOrigin.HasValue ? V(e.GridOrigin.Value) : "-",
+            Join(e.Bounds.Select(B)),
             Join(e.Docks.Select(d => Join(new[]
             {
                 d.Id, d.Index.ToString(CultureInfo.InvariantCulture), d.TemplatePropertyCode, d.TemplateDockIndex.ToString(CultureInfo.InvariantCulture),

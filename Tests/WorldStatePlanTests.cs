@@ -20,6 +20,51 @@ namespace MapExpansions.Tests
             Check.Eq(0, plan.Copies.Count);
         }
 
+        // Based#181: the motel cellar drops the annex's north row; a mat elsewhere in the annex must not block it.
+        public static void AnExtensionThatChangesOnlyItsTilesIsReshapedInPlace()
+        {
+            var plan = Plan.Plan(
+                new[] { new Plan.Extension("annex", "all tiles", NoCopies, frame: "f") },
+                Array.Empty<Plan.Copy>(),
+                new[] { new Plan.Extension("annex", "without north row", NoCopies, frame: "f") },
+                Array.Empty<Plan.Copy>());
+            Check.True(plan.Extensions.SetEquals(new[] { "annex" }), "the lease stays");
+            Check.True(plan.Reshaped.SetEquals(new[] { "annex" }), "and changes in place");
+        }
+
+        public static void AChangedFrameOrMissingFrameOrCarrierIsNotReshaped()
+        {
+            var copies = new[] { new Plan.Copy("wing", "w") };
+            var plan = Plan.Plan(
+                new[]
+                {
+                    new Plan.Extension("moved", "a", NoCopies, frame: "f1"),
+                    new Plan.Extension("unknown", "a", NoCopies),
+                    new Plan.Extension("carried", "a", new[] { "wing" }, frame: "f"),
+                    new Plan.Extension("damaged", "a", NoCopies, damaged: true, frame: "f"),
+                },
+                copies,
+                new[]
+                {
+                    new Plan.Extension("moved", "b", NoCopies, frame: "f2"),
+                    new Plan.Extension("unknown", "b", NoCopies, frame: "f"),
+                    new Plan.Extension("carried", "b", new[] { "wing" }, frame: "f"),
+                    new Plan.Extension("damaged", "b", NoCopies, frame: "f"),
+                },
+                copies);
+            Check.Eq(0, plan.Extensions.Count);
+            Check.Eq(0, plan.Reshaped.Count);
+        }
+
+        public static void AnUnchangedExtensionIsKeptWithoutReshape()
+        {
+            var plan = Plan.Plan(
+                new[] { new Plan.Extension("floor", "a", NoCopies, frame: "f") }, Array.Empty<Plan.Copy>(),
+                new[] { new Plan.Extension("floor", "a", NoCopies, frame: "f") }, Array.Empty<Plan.Copy>());
+            Check.True(plan.Extensions.SetEquals(new[] { "floor" }));
+            Check.Eq(0, plan.Reshaped.Count);
+        }
+
         public static void ADamagedLeaseIsNeverKept()
         {
             var plan = Plan.Plan(
