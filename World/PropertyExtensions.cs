@@ -18,6 +18,10 @@ namespace MapExpansions.World
         internal string ExtensionId;
         /// <summary>The definition this lease was built from, see <see cref="Lifecycle.WorldStateSignatures"/>.</summary>
         internal string Signature;
+        /// <summary>The definition's frame, see <see cref="Lifecycle.WorldStateSignatures.Frame"/>.</summary>
+        internal string Frame;
+        /// <summary>Id and signature of each surface's definition, by the surface's pointer.</summary>
+        internal readonly Dictionary<IntPtr, (string id, string signature)> SurfaceDefs = new();
         internal IReadOnlyCollection<string> CarrierCopies = Array.Empty<string>();
         /// <summary>Removal has started, so the lease no longer stands for its definition and a transition cannot keep it.</summary>
         internal bool Damaged;
@@ -37,9 +41,68 @@ namespace MapExpansions.World
                     if (item?.TryCast<SurfaceItem>() is SurfaceItem mounted && mounted.ParentSurface != null &&
                         Surfaces.Any(x => x.surface != null && x.surface.Pointer == mounted.ParentSurface.Pointer))
                         throw new InvalidOperationException($"property '{Property.PropertyCode}' added surface '{mounted.ParentSurface.name}' has a mounted item");
-            foreach (var (_, tile) in Tiles)
-                if (tile != null && ((tile.BuildableOccupants?.Count ?? 0) > 0 || (tile.OccupantTiles?.Count ?? 0) > 0))
-                    throw new InvalidOperationException($"property '{Property.PropertyCode}' added tile {tile.x},{tile.y} is occupied by {Occupants(tile)}");
+            foreach (var (_, tile) in Tiles) CheckFree(tile);
+        }
+
+        private void CheckFree(Tile tile)
+        {
+            if (tile != null && ((tile.BuildableOccupants?.Count ?? 0) > 0 || (tile.OccupantTiles?.Count ?? 0) > 0))
+                throw new InvalidOperationException($"property '{Property.PropertyCode}' added tile {tile.x},{tile.y} is occupied by {Occupants(tile)}");
+        }
+
+        private IEnumerable<SurfaceItem> MountedOn(Surface surface)
+        {
+            if (surface == null || Property?.BuildableItems == null) yield break;
+            foreach (var item in Property.BuildableItems)
+                if (item?.TryCast<SurfaceItem>() is SurfaceItem mounted && mounted.ParentSurface != null && mounted.ParentSurface.Pointer == surface.Pointer)
+                    yield return mounted;
+        }
+
+        /// <summary>
+        /// Refuses a reshape to <paramref name="def"/> while something stands on a tile or hangs on a surface that leaves,
+        /// or hangs on a shortened surface outside its new stretch. Only what leaves has to be free; the rest stays as it is.
+        /// </summary>
+        internal void CheckReshape(PropertyExtensionDefinition def)
+        {
+            var plan = PropertyExtensions.ReshapePlan.Of(this, def);
+            foreach (var tile in plan.LeavingTiles) CheckFree(tile);
+            foreach (var surface in plan.LeavingSurfaces)
+                if (MountedOn(surface).Any())
+                    throw new InvalidOperationException($"property '{Property.PropertyCode}' added surface '{surface.name}' has a mounted item");
+            foreach (var (surface, bounds) in plan.ResizedSurfaces)
+                foreach (var mounted in MountedOn(surface))
+                    if (!PropertyExtensions.Along(bounds, mounted.transform.position))
+                        throw new InvalidOperationException($"property '{Property.PropertyCode}' added surface '{surface.name}' gets shorter, and " +
+                            $"{mounted.ItemInstance?.Definition?.ID ?? mounted.name} at {mounted.transform.position} hangs outside its new stretch");
+        }
+
+        /// <summary>Takes one surface out: its GUID, and its own object or the component on a copy's block.</summary>
+        internal void RemoveSurfaceAt(int i)
+        {
+            var (surface, ownObject) = Surfaces[i];
+            GuidLeases.Release(surface, $"surface of '{ExtensionId}'");
+            if (surface != null)
+            {
+                SurfaceDefs.Remove(surface.Pointer);
+                if (ownObject) { surface.gameObject.SetActive(false); Object.Destroy(surface.gameObject); }
+                else Object.DestroyImmediate(surface);
+            }
+            Surfaces.RemoveAt(i);
+        }
+
+        /// <summary>Takes one added tile out of its grid.</summary>
+        internal void RemoveTileAt(int i)
+        {
+            var (grid, tile) = Tiles[i];
+            if (grid != null && tile != null)
+            {
+                grid._coordinateToTile.Remove(new Coordinate(tile.x, tile.y));
+                grid.DeregisterTile(tile);
+                tile.gameObject.SetActive(false);
+                Object.Destroy(tile.gameObject);
+                grid.SetGridSize();
+            }
+            Tiles.RemoveAt(i);
         }
 
         // Names what stands on a tile, so a refused removal says which item to pick up.
@@ -79,17 +142,7 @@ namespace MapExpansions.World
                 Docks[i].Remove();
                 Docks.RemoveAt(i);
             }
-            for (int i = Surfaces.Count - 1; i >= 0; i--)
-            {
-                var (surface, ownObject) = Surfaces[i];
-                GuidLeases.Release(surface, $"surface of '{ExtensionId}'");
-                if (surface != null)
-                {
-                    if (ownObject) { surface.gameObject.SetActive(false); Object.Destroy(surface.gameObject); }
-                    else Object.DestroyImmediate(surface);
-                }
-                Surfaces.RemoveAt(i);
-            }
+            for (int i = Surfaces.Count - 1; i >= 0; i--) RemoveSurfaceAt(i);
             if ((object)OwnGrid != null)
             {
                 // The tiles go with their grid; the grid leaves the property's list, its GUID and its heatmap region.
@@ -114,13 +167,8 @@ namespace MapExpansions.World
                 {
                     tilesGrid = grid;
                     removedTiles.Add((tile.x, tile.y));
-                    grid._coordinateToTile.Remove(new Coordinate(tile.x, tile.y));
-                    grid.DeregisterTile(tile);
-                    tile.gameObject.SetActive(false);
-                    Object.Destroy(tile.gameObject);
-                    grid.SetGridSize();
                 }
-                Tiles.RemoveAt(i);
+                RemoveTileAt(i);
             }
             if (Property != null && tilesGrid != null) HeatmapTiles.Set(Property, tilesGrid, removedTiles, false);
             if (Property != null && Property.propertyBoundsColliders != null)
@@ -210,6 +258,7 @@ namespace MapExpansions.World
                 go.AddComponent(Il2CppType.Of<Surface>());
                 var surface = go.GetComponent<Surface>();
                 lease.Surfaces.Add((surface, ownObject));
+                lease.SurfaceDefs[surface.Pointer] = (def.Id, Lifecycle.WorldStateSignatures.Of(def));
                 surface.BakedGUID = guid.ToString();
                 surface._ParentProperty_k__BackingField = prop;
                 surface.SurfaceType = def.SurfaceType == PropertySurfaceKind.Roof ? Surface.ESurfaceType.Roof : Surface.ESurfaceType.Wall;
@@ -308,6 +357,175 @@ namespace MapExpansions.World
                 });
         }
 
+        /// <summary>Clones one tile into <paramref name="grid"/> for the lease. True when its collider had to be switched on.</summary>
+        private static bool AddTile(string expansion, string extension, Grid grid, Tile template, GridCoordinate coord, bool own, PropertyExtensionLease lease)
+        {
+            var key = new Coordinate(coord.X, coord.Y);
+            var go = Object.Instantiate(template.gameObject, grid.transform);
+            go.name = $"MapExpansions.{expansion}.{extension}.Tile.{coord.X}.{coord.Y}";
+            go.transform.localPosition = new Vector3(coord.X * Grid.TileSize, 0f, coord.Y * Grid.TileSize);
+            var tile = go.GetComponent<Tile>();
+            if (tile == null) { Object.Destroy(go); throw new InvalidOperationException("cloned tile has no Tile component"); }
+            // The template's collider is in the property's OptimizedColliderGroup, which switches it off while the
+            // player is more than 30 m away; a clone made then starts switched off, belongs to no group and would
+            // never come on, so no placement ghost could find the tile.
+            int woken = 0;
+            foreach (var c in go.GetComponentsInChildren<Collider>(true))
+                if (!c.enabled) { c.enabled = true; woken++; }
+            lease.Tiles.Add((grid, tile));
+            tile.InitializePropertyTile(coord.X, coord.Y, template.AvailableOffset, grid);
+            tile.BuildableOccupants.Clear();
+            tile.OccupantTiles.Clear();
+            grid.RegisterTile(tile);
+            // An own grid is still inactive; its Awake fills the lookup from the registered pairs.
+            if (!own) grid._coordinateToTile[key] = tile;
+            go.SetActive(true);
+            if (!own && grid.GetTile(key)?.Pointer != tile.Pointer)
+                throw new InvalidOperationException($"tile {coord.X},{coord.Y} registration readback failed");
+            return woken > 0;
+        }
+
+        /// <summary>
+        /// Whether a point lies along a wall or roof box: inside it on the two long axes, at any distance on the short
+        /// one, which is where a mounted item stands off the face.
+        /// </summary>
+        internal static bool Along(Bounds bounds, Vector3 point)
+        {
+            const float Slack = .01f;
+            var size = bounds.size;
+            int normal = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
+            for (int axis = 0; axis < 3; axis++)
+                if (axis != normal && (point[axis] < bounds.min[axis] - Slack || point[axis] > bounds.max[axis] + Slack)) return false;
+            return true;
+        }
+
+        /// <summary>What a reshape of a lease to a definition with the same frame takes out, adds and changes.</summary>
+        internal sealed class ReshapePlan
+        {
+            internal readonly List<Tile> LeavingTiles = new();
+            internal readonly List<GridCoordinate> NewTiles = new();
+            internal readonly List<Surface> LeavingSurfaces = new();
+            internal readonly List<PropertySurfaceDefinition> NewSurfaces = new();
+            /// <summary>Own surfaces that keep their id, kind and faces and only change their box: they keep their GUID.</summary>
+            internal readonly List<(Surface surface, Bounds bounds)> ResizedSurfaces = new();
+            internal readonly List<(Surface surface, string signature)> ResizedSignatures = new();
+
+            internal static ReshapePlan Of(PropertyExtensionLease lease, PropertyExtensionDefinition def)
+            {
+                var plan = new ReshapePlan();
+                // A fixture's cells are tiles of the extension even when Tiles does not list them, as in Apply.
+                var wanted = new HashSet<(int, int)>(def.Tiles.Select(c => (c.X, c.Y)));
+                foreach (var fixture in def.Fixtures) foreach (var c in fixture.Tiles) wanted.Add((c.X, c.Y));
+                var have = new HashSet<(int, int)>();
+                foreach (var (_, tile) in lease.Tiles)
+                {
+                    if (tile == null) continue;
+                    have.Add((tile.x, tile.y));
+                    if (!wanted.Contains((tile.x, tile.y))) plan.LeavingTiles.Add(tile);
+                }
+                var listed = new HashSet<(int, int)>();
+                foreach (var c in def.Tiles.Concat(def.Fixtures.SelectMany(f => f.Tiles)))
+                    if (listed.Add((c.X, c.Y)) && !have.Contains((c.X, c.Y))) plan.NewTiles.Add(c);
+
+                var byId = def.Surfaces.GroupBy(x => x.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                var kept = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (surface, ownObject) in lease.Surfaces)
+                {
+                    if (surface == null || !lease.SurfaceDefs.TryGetValue(surface.Pointer, out var known)) continue;
+                    if (!byId.TryGetValue(known.id, out var next)) { plan.LeavingSurfaces.Add(surface); continue; }
+                    string signature = Lifecycle.WorldStateSignatures.Of(next);
+                    kept.Add(known.id);
+                    if (signature == known.signature) continue;
+                    // Only the box of an own surface changes in place; a change of kind or faces, or a copy's block, builds it anew.
+                    bool sameKind = ownObject && string.IsNullOrEmpty(next.CopyId) && SameKindAndFaces(known.signature, signature);
+                    if (sameKind) { plan.ResizedSurfaces.Add((surface, next.Bounds)); plan.ResizedSignatures.Add((surface, signature)); }
+                    else { plan.LeavingSurfaces.Add(surface); plan.NewSurfaces.Add(next); }
+                }
+                foreach (var next in def.Surfaces)
+                    if (!kept.Contains(next.Id) && plan.NewSurfaces.All(x => x.Id != next.Id)) plan.NewSurfaces.Add(next);
+                return plan;
+            }
+
+            // Fields of WorldStateSignatures.Of(surface): id, copy, box, bounds, kind, faces.
+            private static bool SameKindAndFaces(string a, string b)
+            {
+                var x = a.Split('\u001f');
+                var y = b.Split('\u001f');
+                return x.Length == y.Length && x.Length >= 5 && x[0] == y[0] && x[1] == y[1] && x[2] == y[2] &&
+                       x.Skip(4).SequenceEqual(y.Skip(4));
+            }
+        }
+
+        /// <summary>
+        /// Changes a standing lease to a definition with the same frame: tiles and surfaces that leave go (they must be free,
+        /// see <see cref="PropertyExtensionLease.CheckReshape"/>), new ones are built, and an own surface whose box changes
+        /// keeps its object and GUID with a new collider box. Everything else, and everything standing on it, stays.
+        /// </summary>
+        internal static void Reshape(string expansion, PropertyExtensionLease lease, PropertyExtensionDefinition def)
+        {
+            if (Lifecycle.WorldStateSignatures.Frame(def) != lease.Frame)
+                throw new InvalidOperationException($"property extension '{def.Id}' cannot be reshaped: its grid, bounds, docks or fixtures change");
+            lease.CheckReshape(def);
+            var plan = ReshapePlan.Of(lease, def);
+            var prop = lease.Property;
+            Grid grid = (object)lease.OwnGrid != null ? lease.OwnGrid
+                : prop.Grids != null && def.GridIndex >= 0 && def.GridIndex < prop.Grids.Count ? prop.Grids[def.GridIndex] : null;
+
+            // From here on the lease no longer matches its old definition. Should a step throw, a rollback then sees a
+            // different signature and reshapes it back from what actually stands, instead of keeping a half-changed lease.
+            lease.Signature = null;
+            var removed = new List<(int x, int y)>();
+            foreach (var tile in plan.LeavingTiles)
+            {
+                int i = lease.Tiles.FindIndex(t => t.tile != null && t.tile.Pointer == tile.Pointer);
+                if (i < 0) continue;
+                removed.Add((tile.x, tile.y));
+                lease.RemoveTileAt(i);
+            }
+            if (grid != null && removed.Count > 0) HeatmapTiles.Set(prop, grid, removed, false);
+
+            int added = 0, reused = 0;
+            if (plan.NewTiles.Count > 0)
+            {
+                if (grid == null) throw new InvalidOperationException($"property '{def.PropertyCode}' has no grid {def.GridIndex}");
+                Tile template = null;
+                foreach (var t in grid.Tiles) if (t != null) { template = t; break; }
+                if (template == null) throw new InvalidOperationException($"property '{def.PropertyCode}' grid {def.GridIndex} has no tile template");
+                var fresh = new List<(int x, int y)>();
+                foreach (var coord in plan.NewTiles)
+                {
+                    if (grid.GetTile(new Coordinate(coord.X, coord.Y)) != null) { reused++; continue; }
+                    // The grid stands already, so its lookup takes the tile directly.
+                    AddTile(expansion, def.Id, grid, template, coord, own: false, lease);
+                    fresh.Add((coord.X, coord.Y));
+                    added++;
+                }
+                grid.SetGridSize();
+                HeatmapTiles.Set(prop, grid, fresh, true);
+            }
+
+            foreach (var surface in plan.LeavingSurfaces)
+            {
+                int i = lease.Surfaces.FindIndex(x => x.surface != null && x.surface.Pointer == surface.Pointer);
+                if (i >= 0) lease.RemoveSurfaceAt(i);
+            }
+            for (int i = 0; i < plan.ResizedSurfaces.Count; i++)
+            {
+                var (surface, bounds) = plan.ResizedSurfaces[i];
+                // The object stays where it is, with the items on it; only its box moves, in the object's own axes.
+                var box = surface.GetComponent<BoxCollider>();
+                box.center = surface.transform.InverseTransformPoint(bounds.center);
+                var scale = surface.transform.lossyScale;
+                box.size = new Vector3(bounds.size.x / scale.x, bounds.size.y / scale.y, bounds.size.z / scale.z);
+                lease.SurfaceDefs[surface.Pointer] = (lease.SurfaceDefs[surface.Pointer].id, plan.ResizedSignatures[i].signature);
+            }
+            foreach (var surface in plan.NewSurfaces) AddSurface(expansion, def.Id, prop, surface, lease);
+            Physics.SyncTransforms();
+            lease.Signature = Lifecycle.WorldStateSignatures.Of(def);
+            Core.Log.Msg($"property extension: '{expansion}/{def.Id}' reshaped in place: {removed.Count} tiles removed, {added} added, {reused} existing reused, " +
+                         $"{plan.LeavingSurfaces.Count} surfaces removed, {plan.ResizedSurfaces.Count} resized, {plan.NewSurfaces.Count} added; everything on the kept tiles stays");
+        }
+
         internal static PropertyExtensionLease Apply(string expansion, PropertyExtensionDefinition def)
         {
             Property prop = null;
@@ -338,6 +556,7 @@ namespace MapExpansions.World
                 ExpansionId = expansion,
                 ExtensionId = def.Id,
                 Signature = Lifecycle.WorldStateSignatures.Of(def),
+                Frame = Lifecycle.WorldStateSignatures.Frame(def),
                 CarrierCopies = Lifecycle.WorldStateSignatures.Carriers(def),
             };
             int reusedTiles = 0, wokenTiles = 0;
@@ -347,31 +566,9 @@ namespace MapExpansions.World
                 bool own = (object)lease.OwnGrid != null;
                 foreach (var coord in tiles)
                 {
-                    var key = new Coordinate(coord.X, coord.Y);
                     // The grid or another extension already has this tile, and it stays when this extension goes.
-                    if (grid.GetTile(key) != null) { reusedTiles++; continue; }
-                    var go = Object.Instantiate(template.gameObject, grid.transform);
-                    go.name = $"MapExpansions.{expansion}.{def.Id}.Tile.{coord.X}.{coord.Y}";
-                    go.transform.localPosition = new Vector3(coord.X * Grid.TileSize, 0f, coord.Y * Grid.TileSize);
-                    var tile = go.GetComponent<Tile>();
-                    if (tile == null) { Object.Destroy(go); throw new InvalidOperationException("cloned tile has no Tile component"); }
-                    // The template's collider is in the property's OptimizedColliderGroup, which switches it off while the
-                    // player is more than 30 m away; a clone made then starts switched off, belongs to no group and would
-                    // never come on, so no placement ghost could find the tile.
-                    int woken = 0;
-                    foreach (var c in go.GetComponentsInChildren<Collider>(true))
-                        if (!c.enabled) { c.enabled = true; woken++; }
-                    if (woken > 0) wokenTiles++;
-                    lease.Tiles.Add((grid, tile));
-                    tile.InitializePropertyTile(coord.X, coord.Y, template.AvailableOffset, grid);
-                    tile.BuildableOccupants.Clear();
-                    tile.OccupantTiles.Clear();
-                    grid.RegisterTile(tile);
-                    // An own grid is still inactive; its Awake fills the lookup from the registered pairs.
-                    if (!own) grid._coordinateToTile[key] = tile;
-                    go.SetActive(true);
-                    if (!own && grid.GetTile(key)?.Pointer != tile.Pointer)
-                        throw new InvalidOperationException($"tile {coord.X},{coord.Y} registration readback failed");
+                    if (grid.GetTile(new Coordinate(coord.X, coord.Y)) != null) { reusedTiles++; continue; }
+                    if (AddTile(expansion, def.Id, grid, template, coord, own, lease)) wokenTiles++;
                 }
                 if (own) ActivateGrid(expansion, def, prop, grid, lease);
                 grid?.SetGridSize();
