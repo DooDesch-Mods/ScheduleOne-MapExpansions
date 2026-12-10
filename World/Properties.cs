@@ -5,7 +5,10 @@ using Il2CppFishNet.Object;
 using Il2CppFishNet.Observing;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using HarmonyLib;
+using Il2CppScheduleOne.Building;
 using Il2CppScheduleOne.Delivery;
+using Il2CppScheduleOne.DevUtilities;
+using Il2CppScheduleOne.ObjectScripts;
 using Il2CppScheduleOne.Heatmap;
 using Il2CppScheduleOne.Interaction;
 using Il2CppScheduleOne.Map;
@@ -42,6 +45,7 @@ namespace MapExpansions.World
             public Vector3 PosterPosition;
             public Quaternion PosterRotation;
             public Property Instance;
+            public bool StationChecked;
         }
 
         private static readonly List<Copy> Copies = new();
@@ -565,6 +569,66 @@ namespace MapExpansions.World
                     Core.Log.Error($"properties: fitting '{c.Def.Code}' failed: {e}");
                 }
             }
+            EnsureLaunderingStations();
+        }
+
+        /// <summary>
+        /// A business launders at a station that stands in the save as a placed item, so a copied business has none.
+        /// Once the save is loaded, the host places one where the template's station stands, unless the copy's saved
+        /// items already brought it.
+        /// </summary>
+        private static void EnsureLaunderingStations()
+        {
+            if (!InstanceFinder.IsServer) return;
+            var load = Singleton<LoadManager>.Instance;
+            if (load == null || load.IsLoading || !load.IsGameLoaded) return;
+            foreach (var c in Copies)
+            {
+                if (c.StationChecked || c.Instance == null) continue;
+                c.StationChecked = true;
+                if (c.Instance.TryCast<Business>() == null) continue;
+                try
+                {
+                    PlaceLaunderingStation(c);
+                }
+                catch (Exception e)
+                {
+                    Core.Log.Error($"properties: placing the laundering station of '{c.Def.Code}' failed: {e}");
+                }
+            }
+        }
+
+        private static void PlaceLaunderingStation(Copy c)
+        {
+            LaunderingStation original = null;
+            foreach (var s in Object.FindObjectsOfType<LaunderingStation>())
+            {
+                var owner = s != null ? s.ParentProperty : null;
+                if (owner == null) continue;
+                if (owner.PropertyCode == c.Def.Code)
+                {
+                    Core.Log.Msg($"properties: '{c.Def.Code}' has its laundering station from the save");
+                    return;
+                }
+                if (string.Equals(owner.PropertyCode, c.Def.Template, StringComparison.OrdinalIgnoreCase)) original = s;
+            }
+            if (original == null)
+            {
+                Core.Log.Warning($"properties: '{c.Def.Code}' gets no laundering station; '{c.Def.Template}' has none to copy");
+                return;
+            }
+            var from = original.ParentProperty.Grids;
+            int index = -1;
+            for (int i = 0; i < from.Count; i++)
+                if (from[i].Pointer == original.OwnerGrid.Pointer) index = i;
+            if (index < 0 || index >= c.Instance.Grids.Count)
+            {
+                Core.Log.Warning($"properties: '{c.Def.Code}' gets no laundering station; grid {index} of '{c.Def.Template}' has no counterpart");
+                return;
+            }
+            NetworkSingleton<BuildManager>.Instance.CreateGridItem(original.ItemInstance.GetCopy(1), c.Instance.Grids[index],
+                original._originCoordinate, original._rotation, Il2Cpp.GUIDManager.GenerateUniqueGUID().ToString());
+            Core.Log.Msg($"properties: '{c.Def.Code}' got a laundering station on grid {index} at {original._originCoordinate}, rotation {original._rotation}");
         }
 
         private static Property FindInstance(Copy c)
