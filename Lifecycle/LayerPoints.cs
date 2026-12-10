@@ -98,7 +98,7 @@ namespace MapExpansions.Lifecycle
 
         private static RegionDefinition Clone(RegionDefinition x)
         {
-            var r = new RegionDefinition { Name = x.Name, UnlockedByDefault = x.UnlockedByDefault, StandInRegion = x.StandInRegion };
+            var r = new RegionDefinition { Name = x.Name, UnlockedByDefault = x.UnlockedByDefault, StandInRegion = x.StandInRegion, LockedHint = x.LockedHint };
             r.Polygon.AddRange(x.Polygon);
             return r;
         }

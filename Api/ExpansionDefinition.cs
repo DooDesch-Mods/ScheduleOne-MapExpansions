@@ -168,6 +168,14 @@ namespace MapExpansions
         /// starting influence). Vanilla regions are numbered 0 Northtown to 5 Uptown.
         /// </summary>
         public int StandInRegion { get; set; }
+
+        /// <summary>
+        /// What the contacts app shows while the region is locked, such as the quest steps that open it. Rich text,
+        /// several lines allowed; it replaces the whole page including its title. Asked each time the tab is
+        /// selected, so it can follow the quest state and the language. Without it the page says only that the
+        /// region is unavailable.
+        /// </summary>
+        public System.Func<string> LockedHint { get; set; }
     }
 
     /// <summary>Which world an object, a point or a material belongs to.</summary>

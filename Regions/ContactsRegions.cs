@@ -82,7 +82,138 @@ namespace MapExpansions.Regions
             var arr = new Il2CppReferenceArray<ContactsApp.RegionUI>(list.Count);
             for (int i = 0; i < list.Count; i++) arr[i] = list[i];
             app.RegionUIs = arr;
+            FitTabs(list);
         }
+
+        /// <summary>
+        /// The tab row gives every tab the same width, which is narrower than a long region name once there are more
+        /// tabs than vanilla's. Each tab asks for the width of its name instead and the row shares out the rest, so the
+        /// underline reaches equally far past every name. The lock sits just left of the name.
+        /// </summary>
+        private static void FitTabs(List<ContactsApp.RegionUI> tabs)
+        {
+            var measured = new List<string>();
+            float names = 0f;
+            foreach (var ui in tabs)
+            {
+                var label = ui.Button.GetComponentInChildren<Text>(true);
+                if (label == null)
+                {
+                    Core.Log.Warning($"contacts: the tab of region {(int)ui.Region} has no label; the tabs keep their widths");
+                    return;
+                }
+                float width = label.preferredWidth;
+                names += width;
+                measured.Add($"{label.text} {width:0}");
+
+                var element = ui.Button.GetComponent<LayoutElement>() ?? ui.Button.gameObject.AddComponent<LayoutElement>();
+                element.minWidth = 0f;
+                element.preferredWidth = width;
+                element.flexibleWidth = 1f;
+
+                var locked = ui.Button.transform.Find("Locked");
+                var icon = locked != null ? locked.GetComponent<RectTransform>() : null;
+                if (icon != null) icon.anchoredPosition = new Vector2(-(width / 2f + icon.sizeDelta.x / 2f), icon.anchoredPosition.y);
+                else Core.Log.Warning($"contacts: the tab of region {(int)ui.Region} has no lock icon to place");
+            }
+
+            var row = tabs[0].Button.transform.parent.GetComponent<RectTransform>();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(row);
+            Core.Log.Msg($"contacts: tab row {row.rect.width:0} wide for names of {names:0} ({string.Join(", ", measured)})");
+        }
+
+        /// <summary>How far the underline reaches past a name on each side, at least.</summary>
+        private const float Overhang = 12f;
+
+        private static RectTransform _underline;
+        private static float _underlineWidth;
+
+        /// <summary>
+        /// The line under the selected tab has one width for all of vanilla's names. A longer name gets a longer line;
+        /// shorter names keep vanilla's.
+        /// </summary>
+        private static void FitUnderline(ContactsApp app, EMapRegion region)
+        {
+            if (RegionRegistry.All.Count == 0) return;
+            var line = app.RegionSelectionIndicator;
+            if (line == null)
+            {
+                Core.Log.Warning("contacts: no line under the selected tab to fit");
+                return;
+            }
+            if (_underline != line)
+            {
+                _underline = line;
+                _underlineWidth = line.sizeDelta.x;
+            }
+            foreach (var ui in app.RegionUIs)
+            {
+                if (ui.Region != region) continue;
+                var label = ui.Button.GetComponentInChildren<Text>(true);
+                if (label == null) return;
+                float width = Mathf.Max(_underlineWidth, label.preferredWidth + 2f * Overhang);
+                line.sizeDelta = new Vector2(width, line.sizeDelta.y);
+                Core.Log.Msg($"contacts: line under '{label.text}' is {width:0} wide, vanilla's is {_underlineWidth:0}");
+                return;
+            }
+        }
+
+        /// <summary>Our own copy of vanilla's "Region Unavailable" page, saying what opens an expansion region.</summary>
+        private static GameObject _lockedPage;
+
+        private static void HideLockedPage()
+        {
+            if (_lockedPage != null) _lockedPage.SetActive(false);
+        }
+
+        private static void ShowLockedPage(ContactsApp app, EMapRegion region)
+        {
+            app.RegionLocked_CartelInfluence.gameObject.SetActive(false);
+            app.RegionLocked_Rank.gameObject.SetActive(false);
+            app.RegionLocked_Unavailable.gameObject.SetActive(false);
+
+            var source = app.RegionLocked_Unavailable.gameObject;
+            if (_lockedPage == null || _lockedPage.transform.parent != source.transform.parent)
+            {
+                _lockedPage = Object.Instantiate(source, source.transform.parent);
+                _lockedPage.name = "Expansion Region Locked";
+            }
+
+            // The page's own text is the line below its title; the title is a child of that line. With a hint, the hint
+            // is the whole page and the vanilla title makes way for it.
+            var line = _lockedPage.GetComponentInChildren<Text>(true);
+            string hint = null;
+            try { hint = RegionRegistry.Get(region)?.Definition.LockedHint?.Invoke(); }
+            catch (Exception e) { Core.Log.Error($"contacts: the locked hint of region {(int)region} failed: {e}"); }
+            if (line != null)
+            {
+                line.supportRichText = true;
+                line.text = hint ?? "";
+                for (int i = 0; i < line.transform.childCount; i++)
+                    line.transform.GetChild(i).gameObject.SetActive(hint == null);
+            }
+            else Core.Log.Warning($"contacts: the locked page has no text line for the hint of region {(int)region}");
+            _lockedPage.SetActive(true);
+            Core.Log.Msg($"contacts: region {(int)region} is locked; the page says '{hint}'");
+        }
+
+#if DEBUG
+        /// <summary><c>mxcontacts [region]</c>: the phone's contacts app on that region's tab.</summary>
+        internal static void DevOpen(int region)
+        {
+            var phone = Il2CppScheduleOne.UI.Phone.Phone.Instance;
+            var app = ContactsApp.Instance;
+            if (phone == null || app == null)
+            {
+                Core.Log.Warning("mxcontacts: no phone or no contacts app; load a save first");
+                return;
+            }
+            // Closes whatever app is open, as the home button does.
+            phone.closeApps?.Invoke();
+            app.SetOpen(true);
+            app.SetSelectedRegion((EMapRegion)region, true);
+        }
+#endif
 
         /// <summary>An empty page laid out like the given one, beside it.</summary>
         private static RectTransform EmptyLike(RectTransform like, string name)
@@ -147,8 +278,11 @@ namespace MapExpansions.Regions
         [HarmonyPatch(typeof(ContactsApp), nameof(ContactsApp.SetSelectedRegion))]
         private static class SelectPatch
         {
+            private static void Postfix(ContactsApp __instance, EMapRegion region) => FitUnderline(__instance, region);
+
             private static bool Prefix(ContactsApp __instance, EMapRegion region)
             {
+                HideLockedPage();
                 if (!RegionRegistry.IsOurs(region)) return true;
                 try
                 {
@@ -176,6 +310,7 @@ namespace MapExpansions.Regions
                     __instance.LowerContainer.gameObject.SetActive(false);
                     __instance.HorizontalScrollbarRectTransform.anchoredPosition = new Vector2(0f, 7f);
                     __instance.RegionLockedContainer.gameObject.SetActive(!data.IsUnlocked);
+                    if (!data.IsUnlocked) ShowLockedPage(__instance, region);
                     var ours = __instance.RegionUIs.FirstOrDefault(r => r.Region == region);
                     int circles = ours != null ? CentreAndSelect(__instance, ours) : 0;
                     Core.Log.Msg($"contacts: region {(int)region} '{data.Name}' selected ({circles} people)");

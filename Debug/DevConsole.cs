@@ -20,6 +20,7 @@ namespace MapExpansions.Debug
     /// Dev console commands for testing expansions. Compiled out of Release.
     ///
     /// mxstate                         state of every expansion, its connections, regions and navigation links
+    /// mxcontacts [region]             the phone's contacts app on a region's tab (default 6); take the phone out first
     /// mxpacing                        replay a worker's seam crossings and a pacing NPC's through the pacing warning
     /// mxjoin hold seconds             host: a joining peer's snapshot acknowledgement counts only this long after its
     ///                                 join began, as on a slow client (0 = off)
@@ -115,6 +116,7 @@ namespace MapExpansions.Debug
                 switch (cmd)
                 {
                     case "mxstate": State(); break;
+                    case "mxcontacts": Regions.ContactsRegions.DevOpen(parts.Length > 1 ? (int)F(parts[1]) : 6); break;
                     case "mxpacing": NavLinks.PacingSelfTest(); break;
                     case "mxjoin" when parts.Length > 2 && parts[1] == "hold":
                         WorldStateReplication.DebugMinHold = F(parts[2]);
