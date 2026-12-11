@@ -11,8 +11,8 @@ namespace MapExpansions.World
     /// Writes the roofs of applied world states into the game's rain mask. The rain effect kills its particles below a
     /// height map (<c>MaskController._maskRenderTexture</c>, 2048 texels over 512 m) that the game copies from a map baked
     /// in the editor, so a roof a state adds over formerly open ground lets the rain fall through it down to the old
-    /// height. Seen from inside the state's area the camera-hide in <see cref="WeatherCover"/> hides that, but from a
-    /// vanilla room next to it or from the street the rain falls inside the new rooms.
+    /// height and into the new rooms. Until a state's roofs are in the mask, <see cref="WeatherCover"/> switches the
+    /// rain off while the camera stands under cover in its area.
     /// <para>
     /// Per state, a ray from above per mask texel over the state's cover rectangle finds the highest roof; the mask
     /// keeps its own value where it is higher or where no ray hits, and keeps its second channel. The rays of one state
@@ -199,6 +199,21 @@ namespace MapExpansions.World
             else mc.UpdateMaskMap();
             RequestCpuRefresh(on ? "dev on" : "dev off");
             Core.Log.Msg($"[dev] mxcover mask: state roofs in the rain mask {(on ? "on" : "off, the game's baked mask only")}");
+        }
+
+        /// <summary>Whether every state over <paramref name="p"/> has its roofs in the mask now; false where none lies.</summary>
+        internal static bool Holds(Vector3 p)
+        {
+            if (!_enabled) return false;
+            var xz = new Vector2(p.x, p.z);
+            bool any = false;
+            foreach (var patch in Patches)
+            {
+                if (!patch.Area.Contains(xz)) continue;
+                if (!patch.Written) return false;
+                any = true;
+            }
+            return any;
         }
 
         internal static void Tick()
