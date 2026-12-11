@@ -4,6 +4,11 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.4] - 2026-12-11
+
+### Fixed
+- The for-sale sign of a copied business, like the Serena Flats laundromat, shows its name and price on the board again.
+
 ## [1.8.3] - 2026-12-11
 
 ### Fixed
