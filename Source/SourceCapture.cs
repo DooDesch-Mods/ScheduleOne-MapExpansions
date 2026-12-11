@@ -89,6 +89,8 @@ namespace MapExpansions.Source
             "UnityEngine.RectTransform",
             "UnityEngine.MeshFilter",
             "UnityEngine.MeshRenderer",
+            // World text (opening hours boards, shop signs): without this component the sign's mesh stays empty.
+            "TMPro.TextMeshPro",
             "UnityEngine.LODGroup",
             "UnityEngine.BoxCollider",
             "UnityEngine.MeshCollider",
