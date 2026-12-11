@@ -8,6 +8,9 @@ project adheres to Semantic Versioning.
 
 ### Fixed
 - Expanded houses: rain stays visible through windows and doors, so walking in and out no longer toggles the weather.
+- Co-op: a friend joining while the host still prepares the expansions no longer loads into a half-synced world.
+- Contacts app: locked expansion regions say how to unlock them, and their tab no longer overlaps its lock.
+- A copied business, like the Serena Flats laundromat, has its laundering computer.
 
 ## [1.8.2] - 2026-12-09
 
