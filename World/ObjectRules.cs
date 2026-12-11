@@ -1174,7 +1174,8 @@ namespace MapExpansions.World
         /// </summary>
         private static bool IsCoarsestLod(Renderer r)
         {
-            var group = r.GetComponentInParent<LODGroup>();
+            // Inactive parents count: a networked root waits inactive on a joining client until its spawn arrives.
+            var group = LodGroups.Of(r);
             if (group == null) return true;
             var lods = group.GetLODs();
             int level = -1, coarsest = -1;
