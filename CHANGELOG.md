@@ -4,6 +4,11 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.6] - 2026-12-11
+
+### Fixed
+- Co-op: friends no longer see white wall cladding over the doors of an expanded house, like the Based Bungalow, from outside.
+
 ## [1.8.5] - 2026-12-11
 
 ### Fixed
