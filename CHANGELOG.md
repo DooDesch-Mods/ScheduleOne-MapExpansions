@@ -4,6 +4,11 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.3] - 2026-12-11
+
+### Fixed
+- Expanded houses: rain stays visible through windows and doors, so walking in and out no longer toggles the weather.
+
 ## [1.8.2] - 2026-12-09
 
 ### Fixed
