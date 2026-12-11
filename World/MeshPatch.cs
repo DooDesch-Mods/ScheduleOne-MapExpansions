@@ -214,7 +214,10 @@ namespace MapExpansions.World
         /// </summary>
         internal static int JoinLod(MeshRenderer source, MeshRenderer made, BuiltExpansion owner, List<Action> undo = null)
         {
-            var group = source.GetComponentInParent<LODGroup>();
+            // Inactive parents count: on a joining client FishNet holds a networked property root inactive until its
+            // spawn arrives, and a world state applied before that would miss the root's group. A far-distance proxy
+            // (the Bungalow's 'Block') then draws at every distance and covers the doors from outside.
+            var group = source.GetComponentInParent<LODGroup>(true);
             if (group == null) return 0;
             var lods = group.GetLODs();
             int joinedLevels = 0;

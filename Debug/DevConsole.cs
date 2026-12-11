@@ -818,7 +818,7 @@ namespace MapExpansions.Debug
                 }
                 int r = names.Count;
                 names.Add(path);
-                var lod = mr.GetComponentInParent<LODGroup>();
+                var lod = mr.GetComponentInParent<LODGroup>(true);
                 lodOf.Add(lod != null ? lod.Pointer : IntPtr.Zero);
                 var part = PartOf(mr.transform);
                 partOf.Add(part != null ? part.Pointer : IntPtr.Zero);
@@ -1493,7 +1493,7 @@ namespace MapExpansions.Debug
             }
             foreach (var r in Object.FindObjectsOfType<Renderer>(false))
             {
-                if (r == null || (r.bounds.center - c).magnitude > radius || r.GetComponentInParent<LODGroup>() != null) continue;
+                if (r == null || (r.bounds.center - c).magnitude > radius || r.GetComponentInParent<LODGroup>(true) != null) continue;
                 Core.Log.Msg($"[dev] mxlod no group: '{PathOf(r.transform, 4)}' enabled {r.enabled} visible {r.isVisible} batched {r.isPartOfStaticBatch}");
             }
             Core.Log.Msg($"[dev] mxlod: {groups} LOD groups within {radius} m of {c}");
