@@ -675,8 +675,20 @@ namespace MapExpansions.World
                 return;
             }
             float bottom = float.MaxValue;
+            int batched = 0;
             foreach (var r in sign.GetComponentsInChildren<Renderer>(true))
-                if (r != null && r.enabled && !r.isPartOfStaticBatch) bottom = Mathf.Min(bottom, r.bounds.min.y);
+            {
+                if (r == null || !r.enabled) continue;
+                if (r.isPartOfStaticBatch) { batched++; continue; }
+                bottom = Mathf.Min(bottom, r.bounds.min.y);
+            }
+            // A batched board is drawn from the building's combined mesh and does not follow the sign's transform, so moving
+            // the sign would carry only its texts away from the board.
+            if (batched > 0)
+            {
+                Core.Log.Msg($"properties: '{c.Def.Code}' for-sale sign has {batched} batched renderer(s) that cannot move; it keeps the template's height");
+                return;
+            }
             if (bottom == float.MaxValue)
             {
                 Core.Log.Warning($"properties: '{c.Def.Code}' for-sale sign has no renderer of its own; it stays at {sign.position}");
