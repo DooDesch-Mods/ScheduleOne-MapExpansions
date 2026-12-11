@@ -17,8 +17,8 @@ namespace MapExpansions.World
     /// tunnel, their renderers are off; they come back when it leaves. The weather's sound muffles itself inside the
     /// game's own enclosure volumes only, which an expansion has none of; under cover there its enclosure blend rises
     /// the same way, so the rain sounds as it does inside a vanilla building. The roofs of world states inside the mask
-    /// are also written into the mask itself (<see cref="RainMask"/>), so their rain stops at the roof when seen from
-    /// outside the state's area; the camera-hide stays as the fallback when that write fails.
+    /// are written into the mask itself (<see cref="RainMask"/>), so their rain stops at the roof and stays in sight
+    /// through windows and doors; there the renderers stay on, and are switched off only while that write is not in place.
     /// </summary>
     internal static class WeatherCover
     {
@@ -30,6 +30,7 @@ namespace MapExpansions.World
 
         private const float RescanSeconds = 1f;
         private const string OpenSky = "camera under open sky";
+        private const string RoofsInMask = "the rain mask holds the roofs over the camera";
 
         /// <summary>Static world geometry; vehicles, characters, items and triggers are not a roof.</summary>
         private static readonly int RoofMask = LayerMask.GetMask("Default", "Terrain");
@@ -199,11 +200,14 @@ namespace MapExpansions.World
                 if (_soundReported) Change("sound-outside", "weather cover: camera under open sky, the weather sounds as outside again");
                 _soundReported = false;
             }
-            if (covered)
+            // Where the mask holds the roofs, the game keeps the rain out of the room by itself; switching the renderers
+            // off there would end the rain outside the window too.
+            bool hide = covered && (TunnelShadows.CameraInside || InArea(p) || !RainMask.Holds(p));
+            if (hide)
             {
                 if (!_cameraCovered || Time.unscaledTime >= _nextScan) HideEffects();
             }
-            else if (_cameraCovered) ShowEffects(OpenSky);
+            else if (_cameraCovered) ShowEffects(covered ? RoofsInMask : OpenSky);
         }
 
         private static void HideEffects()
@@ -256,7 +260,7 @@ namespace MapExpansions.World
             Hidden.Clear();
             var message = $"weather cover: {why}, {restored} rain and cloud renderers on again" + (gone > 0 ? $", {gone} destroyed meanwhile" : "");
             // Leaving a roof happens on every walk outside; teardown and a lost camera stay in the log each time.
-            if (why == OpenSky)
+            if (why == OpenSky || why == RoofsInMask)
             {
                 _changes++;
                 Change("effects-on", message);
