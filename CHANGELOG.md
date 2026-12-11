@@ -4,6 +4,11 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.5] - 2026-12-11
+
+### Fixed
+- Opening hours boards of copied shops, like the Serena Flats hardware store, show their hours again.
+
 ## [1.8.4] - 2026-12-11
 
 ### Fixed
