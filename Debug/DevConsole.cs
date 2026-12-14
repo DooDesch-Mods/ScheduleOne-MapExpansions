@@ -1342,7 +1342,7 @@ namespace MapExpansions.Debug
                 var td = t.terrainData;
                 Core.Log.Msg($"[dev] mxterrain '{t.name}' at {t.transform.position}: pixel error {t.heightmapPixelError:0.##}, max LOD {t.heightmapMaximumLOD}, " +
                              $"instanced {t.drawInstanced}, basemap distance {t.basemapDistance:0}, heightmap res {td?.heightmapResolution}, " +
-                             $"holes res {td?.holesResolution}, holes compressed {td?.enableHolesTextureCompression}, size {td?.size}");
+                             $"holes res {td?.holesResolution}, holes compressed {td?.enableHolesTextureCompression}, size {td?.size}, drawn {t.isActiveAndEnabled}");
             }
             if (n == 0) Core.Log.Warning($"[dev] mxterrain: no terrain name contains '{filter}'");
             // A quality level can override every terrain's own pixel error.
