@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.7] - 2026-12-14
+
+### Fixed
+- Co-op: a friend with a large mod list no longer gets stuck on "Spawning player". The host gave their loading game
+  only 25 s, now 90 s.
+
 ## [1.8.6] - 2026-12-11
 
 ### Fixed
