@@ -50,6 +50,7 @@ namespace MapExpansions.Lifecycle
             {
                 d.Id, d.Index.ToString(CultureInfo.InvariantCulture), d.TemplatePropertyCode, d.TemplateDockIndex.ToString(CultureInfo.InvariantCulture),
                 P(d.At), P(d.Entry), P(d.Exit), P(d.HiddenVehicleAccess),
+                Join((d.ExtraWorkerAccess ?? new List<LocalPoint>()).Select(p => P(p))),
             }))),
             Join(e.Fixtures.Select(f => Join(new[]
             {

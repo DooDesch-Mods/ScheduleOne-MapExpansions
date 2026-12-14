@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 namespace MapExpansions
 {
     /// <summary>An additional vanilla loading dock on an existing property, copied with its parking and access points.</summary>
@@ -19,5 +20,11 @@ namespace MapExpansions
         public LocalPoint? Exit { get; set; }
         /// <summary>Optional world-space access point used by hidden delivery vehicles.</summary>
         public LocalPoint? HiddenVehicleAccess { get; set; }
+        /// <summary>
+        /// More world-space points where employees take the delivered goods, appended after the template's own. The game
+        /// moves the first worker access point behind every parked vehicle, so a pickup away from the vehicle (a hatch, a
+        /// chute, a lift) goes here. Employees walk to the reachable point with the shortest path.
+        /// </summary>
+        public List<LocalPoint> ExtraWorkerAccess { get; set; } = new List<LocalPoint>();
     }
 }
