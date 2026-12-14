@@ -51,30 +51,41 @@ namespace MapExpansions.Tests
         }
         public static void RepeatedRequestsCannotExtendTheTimeoutOrReleaseAfterIt()
         {
+            const double quiet = PeerWorldStateAck.TimeoutSeconds;
             var gate = new PeerWorldStateAck(100);
             Check.True(gate.Require(7, 101));
-            Check.True(gate.Require(7, 124));
-            Check.False(gate.Expire(124.9));
-            Check.True(gate.Expire(125));
+            Check.True(gate.Require(7, 100 + quiet - 1));
+            Check.False(gate.Expire(100 + quiet - 0.1));
+            Check.True(gate.Expire(100 + quiet));
             Check.True(gate.TimedOut);
             Check.False(gate.Confirmed);
             Check.False(gate.Confirm(7));
             Check.False(gate.Require(8, 126));
-            Check.False(gate.Expire(130));
+            Check.False(gate.Expire(100 + quiet + 5));
         }
         public static void ProgressKeepsAJoinPastTheQuietLimitButNotPastTheCap()
         {
+            const double quiet = PeerWorldStateAck.TimeoutSeconds, cap = PeerWorldStateAck.JoinCapSeconds;
             var slow = new PeerWorldStateAck(200);
             Check.True(slow.Require(7, 200));
             Check.False(slow.Progress(6, 210));
             Check.True(slow.Progress(7, 220));
             Check.False(slow.Expire(225));
-            Check.False(slow.Expire(244.9));
-            Check.True(slow.Expire(245));
+            Check.False(slow.Expire(220 + quiet - 0.1));
+            Check.True(slow.Expire(220 + quiet));
             var steady = new PeerWorldStateAck(300);
             Check.True(steady.Require(7, 300));
-            for (double t = 310; t < 480; t += 10) { Check.True(steady.Progress(7, t)); Check.False(steady.Expire(t)); }
-            Check.True(steady.Expire(480));
+            for (double t = 310; t < 300 + cap; t += 10) { Check.True(steady.Progress(7, t)); Check.False(steady.Expire(t)); }
+            Check.True(steady.Expire(300 + cap));
+            // A client whose main thread stood for 30 s after the snapshot arrived, as on a large mod list, is kept.
+            var busy = new PeerWorldStateAck(600);
+            Check.True(busy.Require(7, 600));
+            Check.False(busy.Expire(632));
+            Check.True(busy.Confirm(7));
+            // The debug quiet limit of `mxjoin quiet` replaces the release value.
+            var tight = new PeerWorldStateAck(700);
+            Check.True(tight.Require(7, 700));
+            Check.True(tight.Expire(725, 25));
             var done = new PeerWorldStateAck(500);
             Check.True(done.Require(7, 500));
             Check.True(done.Confirm(7));

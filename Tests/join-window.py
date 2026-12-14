@@ -16,7 +16,13 @@ after the join began, as on a slow client. --window off starts the client with M
 fixed 45 s limit: the before case of the same build. --expect-timeout turns the timeout checks around for that case.
 --build-motel builds the motel's three upgrades on the host first, so the client applies a built site.
 
+--stall N blocks the client's main thread N s when the host's snapshot is applied (MX_JOIN_STALL, Debug build), as a large
+mod list does while it registers its items; --quiet 25 sets the host's limit without word back to the value before 1.8.7,
+and --expect-kick checks that the host drops the client in that before case.
+
     python -I Tests/join-window.py --host mptest --client mptest2 [--build-motel] [--hold 70] [--window off --expect-timeout]
+    python -I Tests/join-window.py --build-motel --stall 40 --quiet 25 --expect-kick   (before)
+    python -I Tests/join-window.py --build-motel --stall 40                            (after)
 """
 import argparse
 import importlib.util
@@ -51,6 +57,7 @@ KICKED = r"world state replication: disconnecting peer"
 TIMED_OUT = "Local player replication timed out"
 LOADED = "Game loaded as client"
 WINDOW = r"join window: replication still running after"
+STALLED = r"join stall: MX_JOIN_STALL blocks the main thread"
 HOVER_NRE = r"NullReferenceException[\s\S]{0,400}?\.Hovered|\.Hovered[\s\S]{0,200}?NullReferenceException"
 
 
@@ -71,7 +78,7 @@ def build_motel(run):
     return built
 
 
-def restart_client(run, log_file, window, timeout):
+def restart_client(run, log_file, window, timeout, stall=0):
     """LocalLobby's own join (folder-join.py join_locallobby) with Unity's -logFile and the window switch."""
     host_file = os.path.join(run.host.root, "UserData", "LocalLobby", "lobby.txt")
     if not os.path.isfile(host_file):
@@ -94,6 +101,10 @@ def restart_client(run, log_file, window, timeout):
         env["MX_JOIN_WINDOW"] = "off"
     else:
         env.pop("MX_JOIN_WINDOW", None)
+    if stall:
+        env["MX_JOIN_STALL"] = "%g" % stall
+    else:
+        env.pop("MX_JOIN_STALL", None)
     subprocess.Popen([exe, "--join", "-logFile", log_file], cwd=run.client.root, env=env)
     print("      client launched with --join for lobby %s, window %s, player log %s" % (lobby, window, log_file), flush=True)
     ready, last = run.client.wait_ready(timeout=timeout, say=lambda s: None)
@@ -108,6 +119,10 @@ def main():
     parser.add_argument("--hold", type=float, default=0, help="mxjoin hold seconds on the host (Debug build of this branch)")
     parser.add_argument("--window", choices=("on", "off"), default="on")
     parser.add_argument("--expect-timeout", action="store_true", help="the before case: vanilla's limit must close the join")
+    parser.add_argument("--stall", type=float, default=0,
+                        help="client: block the main thread this long when the host's snapshot is applied (MX_JOIN_STALL, Debug)")
+    parser.add_argument("--quiet", type=float, default=0, help="host: mxjoin quiet seconds (Debug); 25 = the limit before 1.8.7")
+    parser.add_argument("--expect-kick", action="store_true", help="the before case: the host must drop the stalled client")
     parser.add_argument("--timeout", type=int, default=360)
     parser.add_argument("--settle", type=int, default=20, help="seconds to watch the client's log after it is in the world")
     args = parser.parse_args()
@@ -123,15 +138,24 @@ def main():
         if not run.check("host takes mxjoin hold %g" % args.hold, bool(line), line or "no answer in 10 s (Release build or old MapExpansions?)"):
             sys.exit(run.summary())
 
+    if args.quiet:
+        mark = Log(run.host)
+        run.host.call("run_console_command", {"command": "mxjoin quiet %g" % args.quiet, "capture": False})
+        line = mark.wait(r"mxjoin: a joining peer is dropped after", 10)
+        if not run.check("host takes mxjoin quiet %g" % args.quiet, bool(line), line or "no answer in 10 s (Release build or old MapExpansions?)"):
+            sys.exit(run.summary())
+
     host_log = Log(run.host)
     client_log = Log(run.client)
     player_log = os.path.join(run.client.root, "join-window-player.log")
     began = time.time()
-    joined = restart_client(run, player_log, args.window, args.timeout)
+    joined = restart_client(run, player_log, args.window, args.timeout, args.stall)
     print("      client in the world after %d s" % (time.time() - began), flush=True)
     time.sleep(args.settle)
     if args.hold:
         run.host.call("run_console_command", {"command": "mxjoin hold 0", "capture": False})
+    if args.quiet:
+        run.host.call("run_console_command", {"command": "mxjoin quiet 0", "capture": False})
 
     hlines = host_log.lines()
     _, held = host_log.first(WITHHOLD, hlines)
@@ -140,6 +164,12 @@ def main():
     _, kicked = host_log.first(KICKED, hlines)
     hold = (stamp(released) - stamp(held)).total_seconds() if held and released and stamp(held) and stamp(released) else None
     run.check("host holds the joining peer's native tasks", bool(held), held or "no 'withholding' line")
+    if args.stall:
+        _, stalled = client_log.first(STALLED, client_log.lines())
+        run.check("client stalls %g s on the snapshot" % args.stall, bool(stalled), stalled or "no MX_JOIN_STALL line (Release build?)")
+    if args.expect_kick:
+        run.check("host drops the stalled peer (before case)", bool(kicked), kicked.strip() if kicked else "no 'disconnecting peer' line")
+        sys.exit(run.summary())
     run.check("host releases them after the snapshot ACK", bool(released), "after %.1f s" % hold if hold is not None else "no release line")
     run.check("host keeps the peer", not kicked, kicked or "")
     if args.window == "on":

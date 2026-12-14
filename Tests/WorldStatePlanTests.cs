@@ -181,8 +181,8 @@ namespace MapExpansions.Tests
         {
             var gate = new PeerWorldStateAck(100);
             Check.True(gate.Require(1, 101));
-            Check.False(gate.Expire(124.9));
-            Check.True(gate.Expire(125));
+            Check.False(gate.Expire(100 + PeerWorldStateAck.TimeoutSeconds - 0.1));
+            Check.True(gate.Expire(100 + PeerWorldStateAck.TimeoutSeconds));
         }
 
         public static void AMidSessionRevisionIsNeverKicked()
@@ -214,8 +214,8 @@ namespace MapExpansions.Tests
         public static void ATimedOutPeerGetsNoFurtherRequest()
         {
             var gate = new PeerWorldStateAck(100);
-            Check.True(gate.Expire(125));
-            Check.False(gate.ShouldRequest(200));
+            Check.True(gate.Expire(100 + PeerWorldStateAck.TimeoutSeconds));
+            Check.False(gate.ShouldRequest(300));
         }
 
         public static void AMidSessionBumpWaitsOneIntervalBeforeItsFirstRetry()
