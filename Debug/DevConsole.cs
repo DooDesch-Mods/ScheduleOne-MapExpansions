@@ -52,6 +52,8 @@ namespace MapExpansions.Debug
     ///                                 use presses interact on the hovered object
     /// mxlight x y z [radius]          point and spot lights near a point, and how the renderers there are lit (lightmap, probes)
     /// mxlod x y z [radius]            LOD groups near a point: levels, their renderers, which draw this frame
+    /// mxlodwatch [frames] [radius] [filter] LOD groups in view of the parked camera: the level each should draw against
+    ///                                 the one it draws, per frame; flicker and wrong levels are listed
     /// mxmats x y z [radius]           renderers whose bounds reach within radius of a point: mesh, materials, mirroring
     /// mxocc on|off                    occlusion culling of every camera
     /// mxforcelod x y z radius level   forces the LOD groups near a point to one level, -1 to let them choose
@@ -141,6 +143,10 @@ namespace MapExpansions.Debug
                     case "mxlight" when parts.Length > 3: LightsNear(V(parts, 1), parts.Length > 4 ? F(parts[4]) : 8f); break;
                     case "mxlight": Lights(); break;
                     case "mxlod" when parts.Length > 3: Lods(V(parts, 1), parts.Length > 4 ? F(parts[4]) : 3f); break;
+                    case "mxlodwatch":
+                        MelonCoroutines.Start(LodWatch(parts.Length > 1 ? (int)F(parts[1]) : 30, parts.Length > 2 ? F(parts[2]) : 250f,
+                                                       parts.Length > 3 ? parts[3] : ""));
+                        break;
                     case "mxocc" when parts.Length > 1:
                         foreach (var cam in Camera.allCameras) cam.useOcclusionCulling = parts[1] == "on";
                         Core.Log.Msg($"[dev] mxocc: occlusion culling {(parts[1] == "on" ? "on" : "off")} for {Camera.allCamerasCount} cameras; scene has occlusion data: {Camera.main != null && Camera.main.useOcclusionCulling}");
@@ -1497,6 +1503,110 @@ namespace MapExpansions.Debug
                 Core.Log.Msg($"[dev] mxlod no group: '{PathOf(r.transform, 4)}' enabled {r.enabled} visible {r.isVisible} batched {r.isPartOfStaticBatch}");
             }
             Core.Log.Msg($"[dev] mxlod: {groups} LOD groups within {radius} m of {c}");
+        }
+
+        /// <summary>
+        /// Watches the LOD groups within <paramref name="radius"/> of the parked camera for <paramref name="frames"/>
+        /// frames. Per group it computes the level Unity should draw (screen height of the group's world size at its
+        /// world reference point, times the LOD bias) and reads which level's own renderers were drawn each frame. A group
+        /// whose drawn level changes while the camera stands still flickers; one that draws another level than the
+        /// computed one, or two levels at once, is wrong. Only groups whose renderers lie in the camera's view count.
+        /// </summary>
+        private static IEnumerator LodWatch(int frames, float radius, string filter)
+        {
+            var cam = Camera.main;
+            if (cam == null)
+            {
+                Core.Log.Warning("[dev] mxlodwatch: no main camera");
+                yield break;
+            }
+            var watched = new List<(LODGroup Group, string Path, List<Renderer>[] Own, int Expected, float Height, float Distance, List<int> Seen)>();
+            int inRange = 0;
+            var planes = UnityEngine.GeometryUtility.CalculateFrustumPlanes(cam);
+            float tanHalf = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            foreach (var g in Object.FindObjectsOfType<LODGroup>(false))
+            {
+                if (g == null || !g.enabled || (g.transform.position - cam.transform.position).magnitude > radius) continue;
+                string path = PathOf(g.transform, 8);
+                if (filter.Length > 0 && path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                inRange++;
+                var lods = g.GetLODs();
+                if (lods.Length == 0) continue;
+                var counts = new Dictionary<IntPtr, int>();
+                foreach (var lod in lods)
+                    if (lod.renderers != null)
+                        foreach (var r in lod.renderers)
+                            if (r != null) counts[r.Pointer] = counts.TryGetValue(r.Pointer, out int c) ? c + 1 : 1;
+                var own = new List<Renderer>[lods.Length];
+                bool any = false, inView = false;
+                for (int i = 0; i < lods.Length; i++)
+                {
+                    own[i] = new List<Renderer>();
+                    if (lods[i].renderers == null) continue;
+                    foreach (var r in lods[i].renderers)
+                    {
+                        if (r == null || counts[r.Pointer] != 1 || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy) continue;
+                        own[i].Add(r);
+                        any = true;
+                        if (UnityEngine.GeometryUtility.TestPlanesAABB(planes, r.bounds)) inView = true;
+                    }
+                }
+                if (!any || !inView) continue;
+                var s = g.transform.lossyScale;
+                float size = g.size * Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
+                float distance = (g.transform.TransformPoint(g.localReferencePoint) - cam.transform.position).magnitude;
+                float height = size * 0.5f / (Mathf.Max(distance, 0.001f) * tanHalf) * QualitySettings.lodBias;
+                int expected = -1;
+                for (int i = 0; i < lods.Length; i++)
+                    if (height >= lods[i].screenRelativeTransitionHeight) { expected = i; break; }
+                watched.Add((g, path, own, expected, height, distance, new List<int>()));
+            }
+            var eye = cam.transform.position;
+            for (int f = 0; f < frames; f++)
+            {
+                yield return null;
+                if (cam == null || (cam.transform.position - eye).sqrMagnitude > 0.0001f)
+                {
+                    Core.Log.Warning($"[dev] mxlodwatch: the camera moved after {f} frames; park it with mxcam first");
+                    yield break;
+                }
+                foreach (var w in watched)
+                {
+                    int mask = 0;
+                    for (int i = 0; i < w.Own.Length; i++)
+                        foreach (var r in w.Own[i])
+                            if (r != null && r.isVisible) { mask |= 1 << i; break; }
+                    w.Seen.Add(mask);
+                }
+            }
+            int flicker = 0, wrong = 0, culledOk = 0;
+            foreach (var w in watched)
+            {
+                bool flickers = w.Seen.Distinct().Count() > 1;
+                int last = w.Seen.Count > 0 ? w.Seen[w.Seen.Count - 1] : 0;
+                int expectedMask = w.Expected < 0 ? 0 : 1 << w.Expected;
+                // Nothing drawn is fine when the expected level has no renderer of its own in view or is hidden by
+                // something in front; another level drawn instead is not.
+                bool isWrong = last != 0 && last != expectedMask;
+                if (last == 0) culledOk++;
+                if (flickers) flicker++;
+                if (isWrong) wrong++;
+                if (!flickers && !isWrong) continue;
+                Core.Log.Msg($"[dev] mxlodwatch {(flickers ? "FLICKER" : "WRONG")} '{w.Path}': expected level {w.Expected} at height {w.Height:0.000} " +
+                             $"({w.Distance:0.0} m), drawn levels per frame {string.Join(",", w.Seen.Select(Levels))}");
+            }
+            Core.Log.Msg($"[dev] mxlodwatch: camera {eye}, fov {cam.fieldOfView:0.0}, bias {QualitySettings.lodBias:0.00}, {frames} frames; " +
+                         $"{inRange} groups within {radius:0} m{(filter.Length > 0 ? $" matching '{filter}'" : "")}, {watched.Count} in view; " +
+                         $"{flicker} flicker, {wrong} draw another level than computed, {culledOk} drew nothing");
+        }
+
+        private static string Levels(int mask)
+        {
+            if (mask == 0) return "-";
+            var l = new List<string>();
+            for (int i = 0; i < 31; i++)
+                if ((mask & (1 << i)) != 0) l.Add(i.ToString(Ci));
+            return string.Join("+", l);
         }
 
         /// <summary>
