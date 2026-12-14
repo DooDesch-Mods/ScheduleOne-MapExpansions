@@ -106,8 +106,13 @@ namespace MapExpansions
         /// after placement it applies geometry, property effects and host-owned NPC navigation synchronously. Call on each peer from
         /// the consumer's authoritative snapshot. False retains the cause in error and the log.
         /// </summary>
-        public static bool TrySetWorldState(string expansionId, string stateId, out string error) =>
-            WorldStates.TrySet(expansionId, stateId, out error);
+        public static bool TrySetWorldState(string expansionId, string stateId, out string error)
+        {
+#if DEBUG
+            Debug.JoinStall.Before(stateId);
+#endif
+            return WorldStates.TrySet(expansionId, stateId, out error);
+        }
 
         public static string GetWorldState(string expansionId) => WorldStates.Desired(expansionId);
 

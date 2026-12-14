@@ -8,7 +8,10 @@ namespace MapExpansions.Lifecycle
     /// </summary>
     internal sealed class PeerWorldStateAck
     {
-        internal const double TimeoutSeconds = 25;
+        // A joining client sends no word while its main thread is busy: applying the snapshot, then the game's onPreLoad
+        // handlers of every installed mod. With a large mod list that ran 30 s on a player's PC (content mods registering
+        // their items), so 25 s dropped a client that was about to acknowledge.
+        internal const double TimeoutSeconds = 90;
         internal const double RetrySeconds = 5;
         // Applying a finished expansion on a loaded client took 18 s on the main thread; a peer that keeps reporting
         // progress gets this long in total before the join is given up.
@@ -50,11 +53,11 @@ namespace MapExpansions.Lifecycle
             _nextRequest = Math.Max(_nextRequest, now + RetrySeconds);
             return true;
         }
-        internal bool Expire(double now)
+        internal bool Expire(double now, double quietLimit = TimeoutSeconds)
         {
             if (Confirmed || EverConfirmed || TimedOut) return false;
             double quietSince = Math.Max(Started, LastProgress);
-            if (now - quietSince < TimeoutSeconds && now - Started < JoinCapSeconds) return false;
+            if (now - quietSince < quietLimit && now - Started < JoinCapSeconds) return false;
             TimedOut = true;
             return true;
         }

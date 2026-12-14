@@ -28,7 +28,19 @@ namespace MapExpansions.Lifecycle
 #if DEBUG
         /// <summary>`mxjoin hold`: a join's acknowledgement counts only this long after the join began, as on a slow client.</summary>
         internal static double DebugMinHold;
+        /// <summary>`mxjoin quiet`: the limit without word from a joining peer, for a before/after test; 0 = the release value.</summary>
+        internal static double DebugQuietLimit;
 #endif
+        private static double QuietLimit
+        {
+            get
+            {
+#if DEBUG
+                if (DebugQuietLimit > 0) return DebugQuietLimit;
+#endif
+                return PeerWorldStateAck.TimeoutSeconds;
+            }
+        }
         // A joining client stops waiting 45 s after its replication began (JoinWindow). While its tasks are held, the
         // host names this task every KeepAliveSeconds; ClientJoinWindow restarts the client's window on each name.
         // Vanilla names its tasks after their type, so the loading screen reads "Syncing MapExpansions...".
@@ -133,7 +145,7 @@ namespace MapExpansions.Lifecycle
                     Released.AddRange(gate.Held);
                     gate.Held.Clear();
                 }
-                else if (gate.Ack.Expire(now)) Expired.Add(pair.Key);
+                else if (gate.Ack.Expire(now, QuietLimit)) Expired.Add(pair.Key);
             }
             foreach (int peer in Dead)
             {
@@ -218,7 +230,7 @@ namespace MapExpansions.Lifecycle
         {
             string cause = gate.LastFailure ?? (gate.Ack.Revision < 0 ? "the consumer never required a revision for this peer" : "the peer did not acknowledge the snapshot");
             Core.Log.Error($"world state replication: disconnecting peer {peer} during its join: no acknowledgement of revision {gate.Ack.Revision} after " +
-                           $"{now - gate.Ack.Started:0.00}s (limit {PeerWorldStateAck.TimeoutSeconds}s without word, {PeerWorldStateAck.JoinCapSeconds}s in total), " +
+                           $"{now - gate.Ack.Started:0.00}s (limit {QuietLimit}s without word, {PeerWorldStateAck.JoinCapSeconds}s in total), " +
                            $"last progress {(gate.Ack.LastProgress < 0 ? "never" : $"{now - gate.Ack.LastProgress:0.0}s ago")}, {gate.Requests} snapshot requests, {gate.Held.Count} native tasks held; cause: {cause}");
             gate.Connection.Disconnect(true);
         }
