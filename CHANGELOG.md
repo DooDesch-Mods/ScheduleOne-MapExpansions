@@ -4,6 +4,15 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.8.8] - 2026-12-14
+
+### Fixed
+- Serena Flats and other expansions: sand next to a road no longer covers the road and changes shape while you drive.
+
+### For mod authors
+- New `ExpansionDefinition.TerrainPixelError`: your expansion's terrain keeps this pixel error instead of the quality
+  level's (65 to 150). 0 keeps the old behaviour.
+
 ## [1.8.7] - 2026-12-14
 
 ### Fixed
