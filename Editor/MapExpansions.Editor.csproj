@@ -12,7 +12,8 @@
     <AssemblyName>MapExpansions.Editor</AssemblyName>
     <RootNamespace>MapExpansions.Editor</RootNamespace>
     <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
-    <NoWarn>$(NoWarn);MSB3277;MSB3245</NoWarn>
+    <!-- CS0436: the framework's internals are visible here and hold the same L10n source; the own copy wins. -->
+    <NoWarn>$(NoWarn);MSB3277;MSB3245;CS0436</NoWarn>
     <WorkspaceLibPath>$(MSBuildThisFileDirectory)../../Workspace/lib/il2cpp</WorkspaceLibPath>
     <!-- The framework DLL this editor binds against. MapExpansions.csproj passes its own TargetPath; a build of this
          project alone takes the framework's output of the same configuration. No ProjectReference: the framework
@@ -52,6 +53,16 @@
   <Target Name="FailWithoutSideloadShim" BeforeTargets="CoreCompile" Condition="'$(SideloadShimPath)' == ''">
     <Error Text="Sideload.Api/Sideload.cs was not found next to this repo or under Workspace/lib/sideload-api/. The editor UI cannot compile without it." />
   </Target>
+
+  <!-- Localization/<code>.json serves both halves: L10n.props embeds it for the C# texts, and the page reads the
+       same table from its bundle. -->
+  <Import Project="$(MSBuildThisFileDirectory)../../Workspace/build/L10n.props" Condition="Exists('$(MSBuildThisFileDirectory)../../Workspace/build/L10n.props')" />
+  <ItemGroup>
+    <!-- The full path: a second item with the same relative path as the one from L10n.props is rejected. -->
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Localization/*.json">
+      <LogicalName>MapExpansions.Editor.Assets.editor.Localization.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 
   <!-- The editor's web page. The LogicalName prefix is the bundlePrefix passed to Surfaces.Mount. -->
   <ItemGroup>

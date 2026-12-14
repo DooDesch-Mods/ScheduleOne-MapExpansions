@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MapExpansions.Lifecycle;
@@ -63,7 +64,7 @@ namespace MapExpansions.Editor
             catch (Exception e)
             {
                 Core.Log.Error($"catalog ({why}): searching {Current} for '{Query}' failed: {e}");
-                Hint = "Suche fehlgeschlagen, siehe Log.";
+                Hint = L10n.T("Search failed, see the log.");
             }
             Core.Log.Msg($"catalog ({why}): {Current} '{Query}': {Results.Count} results{(Hint.Length > 0 ? $" ({Hint})" : "")}");
         }
@@ -86,7 +87,7 @@ namespace MapExpansions.Editor
         {
             if (Query.Length < 2)
             {
-                Hint = "Mindestens zwei Buchstaben.";
+                Hint = L10n.T("At least two letters.");
                 return;
             }
             var first = new Dictionary<string, Transform>(StringComparer.Ordinal);
@@ -111,7 +112,7 @@ namespace MapExpansions.Editor
                     stack.Push(c);
                 }
             }
-            if (more > 0) Hint = $"{more} weitere, Suche genauer fassen.";
+            if (more > 0) Hint = L10n.T("{0} more, narrow the search.", more);
             if (unaddressable > 0) Core.Log.Msg($"catalog: {unaddressable} matches have no path that leads back to them (a sibling of the same name comes first); left out");
         }
 
@@ -137,7 +138,7 @@ namespace MapExpansions.Editor
             var b = Target(null);
             if (b?.Root == null)
             {
-                Hint = "Keine Erweiterung gebaut.";
+                Hint = L10n.T("No expansion built.");
                 return;
             }
             // The source content lies below the root; the framework's own holders are skipped.
@@ -153,7 +154,7 @@ namespace MapExpansions.Editor
                 if (Results.Count >= MaxResults) break;
                 Results.Add(new Item { Label = p.Name, Detail = p.Id, Address = p.Id, Object = p.Prefab.transform });
             }
-            if (list.Count == 0) Hint = "Keine Spiel-Prefabs geladen.";
+            if (list.Count == 0) Hint = L10n.T("No game prefabs loaded.");
         }
 
         private static void SearchModels()
@@ -161,13 +162,13 @@ namespace MapExpansions.Editor
             var b = Target(null);
             if (b == null)
             {
-                Hint = "Keine Erweiterung gebaut.";
+                Hint = L10n.T("No expansion built.");
                 return;
             }
             var files = Models.Files(b);
             foreach (var f in files.Where(Matches).Take(MaxResults))
                 Results.Add(new Item { Label = f, Detail = b.Id, Address = f, Expansion = b.Id });
-            if (files.Count == 0) Hint = $"Keine Modelle in Mods/{b.Id}/models.";
+            if (files.Count == 0) Hint = L10n.T("No models in Mods/{0}/models.", b.Id);
         }
 
         /// <summary>
@@ -218,7 +219,7 @@ namespace MapExpansions.Editor
             _ghostKey = null;
             _toldNoExpansion = false;
             Core.Log.Msg($"catalog place ({why}): placing {Current} '{_placing.Address}' with the mouse");
-            Panel.Note($"{_placing.Label}: Klick setzt, Mausrad dreht.");
+            Panel.Note(L10n.T("{0}: click places, mouse wheel rotates.", _placing.Label));
         }
 
         internal static void CancelPlace(string why)
@@ -306,7 +307,7 @@ namespace MapExpansions.Editor
                 else if (!fits && !_toldNoExpansion)
                 {
                     _toldNoExpansion = true;
-                    Panel.Note("Keine Erweiterung gebaut, hier lässt sich nichts setzen.");
+                    Panel.Note(L10n.T("No expansion built, nothing can be placed here."));
                 }
             }
             if (!_ghostOk)
@@ -441,7 +442,7 @@ namespace MapExpansions.Editor
             if (!Physics.Raycast(ray, out var hit, 300f, ~0, QueryTriggerInteraction.Ignore))
             {
                 Core.Log.Warning($"catalog place ({why}): nothing within 300 m in the middle of the view");
-                Panel.Note("In der Bildmitte liegt nichts.");
+                Panel.Note(L10n.T("Nothing in the middle of the view."));
                 return false;
             }
             return PlaceAt(Results[index], Current, hit, 0f, why);
@@ -454,7 +455,7 @@ namespace MapExpansions.Editor
             if (b?.Root == null)
             {
                 Core.Log.Warning($"catalog place ({why}): {hit.point} lies in no expansion");
-                Panel.Note("Der Punkt liegt in keiner Erweiterung.");
+                Panel.Note(L10n.T("The point is in no expansion."));
                 return false;
             }
             if ((tab == Tab.Source || tab == Tab.Models) && MapExpansionsApi.ExpansionAt(hit.point) != b.Id)
@@ -475,7 +476,7 @@ namespace MapExpansions.Editor
             }
             d.Id = FreeId(list, Slug(item.Label));
             Core.Log.Msg($"catalog place ({why}): {tab} '{item.Address}' as '{b.Id}/{d.Id}' at {atPos} (aimed at {hit.point} on '{hit.collider.name}'), yaw {yaw:0.#}");
-            return Edits.PlaceNew(b, d, $"{item.Label} gesetzt", why);
+            return Edits.PlaceNew(b, d, L10n.T("{0} placed", item.Label), why);
         }
 
         /// <summary>
@@ -508,7 +509,7 @@ namespace MapExpansions.Editor
                     if (src == null)
                     {
                         Core.Log.Warning($"catalog place ({why}): model '{item.Address}' gives no template");
-                        Panel.Note($"Modell {item.Address} ist nicht lesbar, siehe Log.");
+                        Panel.Note(L10n.T("Model {0} cannot be read, see the log.", item.Address));
                         return false;
                     }
                     break;

@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using UnityEngine;
@@ -21,12 +22,12 @@ namespace MapExpansions.Editor
             if (FlyCamera.Top)
             {
                 Core.Log.Msg($"bookmark ({why}): {slot} is not kept in the top view");
-                Panel.Note("In der Draufsicht wird keine Kamera gemerkt.");
+                Panel.Note(L10n.T("No camera is stored in the top view."));
                 return;
             }
             Saved[slot] = (FlyCamera.Position, FlyCamera.Yaw, FlyCamera.Pitch);
             Core.Log.Msg($"bookmark ({why}): {slot} at {FlyCamera.Position}, yaw {FlyCamera.Yaw:0.#}, pitch {FlyCamera.Pitch:0.#}");
-            Panel.Note($"Kamera {slot} gemerkt.");
+            Panel.Note(L10n.T("Camera {0} stored.", slot));
             Write(why);
         }
 
@@ -36,13 +37,13 @@ namespace MapExpansions.Editor
             if (!Saved.TryGetValue(slot, out var pose))
             {
                 Core.Log.Msg($"bookmark ({why}): {slot} is empty");
-                Panel.Note($"Kamera {slot} ist nicht belegt.");
+                Panel.Note(L10n.T("Camera {0} is empty.", slot));
                 return;
             }
             FlyCamera.SetTop(false, EditorMode.Camera?.Camera, why);
             FlyCamera.Place(pose.pos, pose.yaw, pose.pitch);
             Core.Log.Msg($"bookmark ({why}): camera to {slot} at {pose.pos}");
-            Panel.Note($"Kamera {slot}.");
+            Panel.Note(L10n.T("Camera {0}.", slot));
         }
 
         internal static JsonArray State()
@@ -98,7 +99,7 @@ namespace MapExpansions.Editor
             catch (Exception e)
             {
                 Core.Log.Error($"bookmarks ({why}): writing {path} failed: {e.Message}; the bookmark lasts until the game closes");
-                Panel.Note("Kamera gemerkt, aber nicht gespeichert, siehe Log.");
+                Panel.Note(L10n.T("Camera kept but not saved, see the log."));
             }
         }
     }

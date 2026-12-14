@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using MapExpansions.Lifecycle;
 using MapExpansions.World;
 
@@ -84,7 +85,7 @@ namespace MapExpansions.Editor
             if (Dirty.Count == 0)
             {
                 Core.Log.Msg($"save ({why}): nothing changed since the last save");
-                Panel.Note("Nichts zu speichern.");
+                Panel.Note(L10n.T("Nothing to save."));
                 return 0;
             }
             int written = 0;
@@ -101,7 +102,7 @@ namespace MapExpansions.Editor
             if (def == null)
             {
                 Core.Log.Error($"save ({why}): expansion '{expansionId}' is not registered; its changes are not written");
-                Panel.Note($"Fehler: {expansionId} ist nicht gebaut.");
+                Panel.Note(L10n.T("Error: {0} is not built.", expansionId));
                 return false;
             }
             var state = Layers.StateOf(expansionId);
@@ -116,7 +117,7 @@ namespace MapExpansions.Editor
             catch (Exception e)
             {
                 Core.Log.Error($"save ({why}): writing '{expansionId}' to {path} failed: {e.Message}");
-                Panel.Note($"Fehler beim Speichern: {e.Message}");
+                Panel.Note(L10n.T("Saving failed: {0}", e.Message));
                 return false;
             }
             Layers.SetLive(expansionId, json);
@@ -125,7 +126,7 @@ namespace MapExpansions.Editor
             Untracked.Remove(expansionId);
             UntrackedCopies.Remove(expansionId);
             Core.Log.Msg($"saved ({why}): '{expansionId}' layer with {state.Count} entries to {path}, {json.Length} characters");
-            Panel.Note($"Gespeichert: {expansionId}, {state.Count} Einträge.");
+            Panel.Note(L10n.T("Saved: {0}, {1} entries.", expansionId, state.Count));
             return true;
         }
 

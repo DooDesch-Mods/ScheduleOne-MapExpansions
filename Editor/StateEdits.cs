@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using System.Globalization;
 using MapExpansions.Lifecycle;
 using MapExpansions.World;
@@ -163,7 +164,7 @@ namespace MapExpansions.Editor
             }
             var to = from;
             to.center += delta;
-            bool ok = AreaEdits.SetBox(a, to, $"{a} um {Fmt(delta)} verschoben", why);
+            bool ok = AreaEdits.SetBox(a, to, L10n.T("{0} moved by {1}", a, Fmt(delta)), why);
             if (ok) Core.Log.Msg($"[state] boxmove ({why}): '{a}' from {Fmt(from.center)} to {Fmt(to.center)}");
             else Core.Log.Error($"[state] boxmove ({why}): '{a}' could not be moved");
             return ok;

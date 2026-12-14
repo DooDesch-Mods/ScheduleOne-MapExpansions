@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using MapExpansions.Lifecycle;
 using MapExpansions.World;
 using UnityEngine;
@@ -71,7 +72,7 @@ namespace MapExpansions.Editor
             if (Done.Count == 0)
             {
                 Core.Log.Msg($"undo ({why}): nothing to undo");
-                Panel.Note("Nichts rückgängig zu machen.");
+                Panel.Note(L10n.T("Nothing to undo."));
                 return;
             }
             var e = Done[^1];
@@ -80,7 +81,7 @@ namespace MapExpansions.Editor
             Undone.Add(e);
             Saving.Recount(Unsaved(), $"undo ({why})");
             Core.Log.Msg($"undo ({why}): {e.What}; {Done.Count} steps left to undo, {Undone.Count} to redo");
-            Panel.Note("Rückgängig: " + e.What);
+            Panel.Note(L10n.T("Undone: {0}", e.What));
         }
 
         internal static void Redo(string why)
@@ -88,7 +89,7 @@ namespace MapExpansions.Editor
             if (Undone.Count == 0)
             {
                 Core.Log.Msg($"redo ({why}): nothing to redo");
-                Panel.Note("Nichts wiederherzustellen.");
+                Panel.Note(L10n.T("Nothing to redo."));
                 return;
             }
             var e = Undone[^1];
@@ -98,13 +99,13 @@ namespace MapExpansions.Editor
                 // Nothing changed, so the step is dropped instead of being listed as done.
                 if (ReferenceEquals(e, _saved)) _savedReachable = false;
                 Core.Log.Warning($"redo ({why}): {e.What} changed nothing; the step is dropped from the history");
-                Panel.Note("Wiederholen ging nicht: " + e.What);
+                Panel.Note(L10n.T("Redo failed: {0}", e.What));
                 return;
             }
             Done.Add(e);
             Saving.Recount(Unsaved(), $"redo ({why})");
             Core.Log.Msg($"redo ({why}): {e.What}; {Done.Count} steps to undo, {Undone.Count} to redo");
-            Panel.Note("Wiederhergestellt: " + e.What);
+            Panel.Note(L10n.T("Redone: {0}", e.What));
         }
 
         /// <summary>The steps between the current state and the saved one, or null when the saved state is out of reach.</summary>
@@ -292,7 +293,7 @@ namespace MapExpansions.Editor
                 return false;
             }
             return Transform(sel, Vector3.zero, Quaternion.identity, 1f, delta,
-                $"{Name(sel)} um {delta.magnitude:0.00} m verschoben", why);
+                L10n.T("{0} moved by {1} m", Name(sel), delta.magnitude.ToString("0.00")), why);
         }
 
         /// <summary>Sets one value of a copy as typed in the inspector: x, y, z, yaw or scale. One undo step.</summary>
@@ -318,7 +319,7 @@ namespace MapExpansions.Editor
                         Core.Log.Msg($"set ({why}): {p.Built.Def.Id} already faces {value:0.#}°");
                         return false;
                     }
-                    return Transform(one, pos, Quaternion.Euler(0f, turn, 0f), 1f, Vector3.zero, $"{p.Built.Def.Id} auf {value:0.#}° gedreht", why);
+                    return Transform(one, pos, Quaternion.Euler(0f, turn, 0f), 1f, Vector3.zero, L10n.T("{0} rotated to {1}°", p.Built.Def.Id, value.ToString("0.#")), why);
                 case "scale":
                     float now = p.Built.Def.Scale;
                     if (value < 0.01f || now < 0.0001f)
@@ -331,7 +332,7 @@ namespace MapExpansions.Editor
                         Core.Log.Msg($"set ({why}): {p.Built.Def.Id} already has scale {value:0.###}");
                         return false;
                     }
-                    return Transform(one, pos, Quaternion.identity, value / now, Vector3.zero, $"{p.Built.Def.Id} auf {value:0.###} skaliert", why);
+                    return Transform(one, pos, Quaternion.identity, value / now, Vector3.zero, L10n.T("{0} scaled to {1}", p.Built.Def.Id, value.ToString("0.###")), why);
                 default:
                     Core.Log.Warning($"set ({why}): '{field}' is not x, y, z, yaw or scale");
                     return false;
@@ -346,7 +347,7 @@ namespace MapExpansions.Editor
                 Core.Log.Msg($"drop ({why}): nothing is selected");
                 return false;
             }
-            var e = new PoseEdit { What = $"{Name(sel)} auf die Oberfläche gesetzt" };
+            var e = new PoseEdit { What = L10n.T("{0} dropped to the surface", Name(sel)) };
             foreach (var p in sel)
             {
                 var b = Copies.Bounds(p);
@@ -372,7 +373,7 @@ namespace MapExpansions.Editor
         }
 
         private static string Name(IReadOnlyList<MainCopies.Placed> sel) =>
-            sel.Count == 1 ? sel[0].Built.Def.Id : $"{sel.Count} Kopien";
+            sel.Count == 1 ? sel[0].Built.Def.Id : L10n.T("{0} copies", sel.Count);
 
         // ---- NavMesh obstacle
 
@@ -419,7 +420,7 @@ namespace MapExpansions.Editor
             }
             var e = new ObstacleEdit
             {
-                What = $"{Name(sel)}: Hindernis {(value is bool v ? v ? "an" : "aus" : "nach Standard")}",
+                What = L10n.T(value is bool v ? v ? "{0}: obstacle on" : "{0}: obstacle off" : "{0}: obstacle default", Name(sel)),
             };
             foreach (var p in sel)
             {
@@ -562,7 +563,7 @@ namespace MapExpansions.Editor
                 Core.Log.Msg($"duplicate ({why}): nothing is selected");
                 return false;
             }
-            var e = new DuplicateEdit { What = $"{Name(sel)} dupliziert" };
+            var e = new DuplicateEdit { What = L10n.T("{0} duplicated", Name(sel)) };
             var taken = new HashSet<string>();
             foreach (var p in sel)
             {
@@ -624,7 +625,7 @@ namespace MapExpansions.Editor
                 Core.Log.Msg($"delete ({why}): nothing is selected");
                 return false;
             }
-            var e = new DeleteEdit { What = $"{Name(sel)} gelöscht" };
+            var e = new DeleteEdit { What = L10n.T("{0} deleted", Name(sel)) };
             foreach (var p in sel)
             {
                 var r = CopyRef.Of(p);

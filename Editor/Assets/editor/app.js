@@ -38,7 +38,10 @@ function parse(raw) {
 
 const call = (name, arg) => render(parse(s1.call(name, arg === undefined ? '' : String(arg))));
 
-const num = (v, digits) => Number(v).toFixed(digits).replace('.', ',');
+const commaDecimals = () => typeof navigator !== 'undefined'
+  && ['de', 'fr', 'es', 'it', 'pt'].indexOf(String(navigator.language).slice(0, 2)) >= 0;
+const decimal = (s) => commaDecimals() ? String(s).replace('.', ',') : String(s);
+const num = (v, digits) => decimal(Number(v).toFixed(digits));
 const size = (v) => v ? v.map((n) => num(n, 2)).join(' × ') + ' m' : '';
 
 /* Tooltips: the mod draws them beside the cursor. A tooltip added to the page would rebuild the whole page on
@@ -67,7 +70,7 @@ function btn(parent, o) {
   return b;
 }
 
-const gridText = (v) => String(v).replace('.', ',') + ' m';
+const gridText = (v) => decimal(v) + ' m';
 const turnText = (v) => v + '°';
 
 /* The value half of a snap button: shows the step and opens the list of steps under itself. */
@@ -96,32 +99,32 @@ function fill(id) {
 function renderToolbar(s) {
   const file = fill('file-tools');
   btn(file, {
-    icon: 'save', cls: s.dirty > 0 ? 'primary' : '', label: s.dirty > 0 ? 'Speichern' : '',
-    badge: s.dirty > 0 ? s.dirty : '', tip: s.dirty > 0 ? s.dirty + ' Änderungen speichern' : 'Alles gespeichert',
-    key: 'Strg+S', click: () => call('editor.save'),
+    icon: 'save', cls: s.dirty > 0 ? 'primary' : '', label: s.dirty > 0 ? t('Save') : '',
+    badge: s.dirty > 0 ? s.dirty : '', tip: s.dirty > 0 ? t('Save {0} changes', s.dirty) : t('Everything saved'),
+    key: t('Ctrl+S'), click: () => call('editor.save'),
   });
   btn(file, {
-    icon: 'undo', cls: s.undo > 0 ? '' : 'off', key: 'Strg+Z', click: () => call('editor.undo'),
-    tip: s.nextUndo ? 'Rückgängig: ' + s.nextUndo : 'Nichts rückgängig zu machen',
+    icon: 'undo', cls: s.undo > 0 ? '' : 'off', key: t('Ctrl+Z'), click: () => call('editor.undo'),
+    tip: s.nextUndo ? t('Undo: {0}', s.nextUndo) : t('Nothing to undo'),
   });
   btn(file, {
-    icon: 'redo', cls: s.redo > 0 ? '' : 'off', key: 'Strg+Y', click: () => call('editor.redo'),
-    tip: s.nextRedo ? 'Wiederholen: ' + s.nextRedo : 'Nichts zu wiederholen',
+    icon: 'redo', cls: s.redo > 0 ? '' : 'off', key: t('Ctrl+Y'), click: () => call('editor.redo'),
+    tip: s.nextRedo ? t('Redo: {0}', s.nextRedo) : t('Nothing to redo'),
   });
 
   const mode = fill('mode-tools');
-  for (const [m, ic, name, key] of [['Move', 'move', 'Verschieben', 'W'], ['Rotate', 'rotate', 'Drehen', 'E'], ['Scale', 'scale', 'Skalieren', 'R']])
+  for (const [m, ic, name, key] of [['Move', 'move', t('Move'), 'W'], ['Rotate', 'rotate', t('Rotate'), 'E'], ['Scale', 'scale', t('Scale'), 'R']])
     btn(mode, { icon: ic, cls: s.mode === m ? 'on' : '', tip: name, key, click: () => call('editor.mode', m) });
 
   // As in Unity and Unreal: the symbol switches snapping on and off, the value beside it opens the step list.
   const snap = fill('snap-tools');
   const step = s.gridStep || 0.5;
-  btn(snap, { icon: 'grid', cls: s.grid ? 'on' : '', tip: s.grid ? 'Raster an, ' + gridText(step) : 'Raster aus', click: () => call('editor.snap', 'grid') });
-  stepDrop(snap, 'grid', gridText(step), 'Rasterschritt wählen');
+  btn(snap, { icon: 'grid', cls: s.grid ? 'on' : '', tip: s.grid ? t('Grid on, {0}', gridText(step)) : t('Grid off'), click: () => call('editor.snap', 'grid') });
+  stepDrop(snap, 'grid', gridText(step), t('Choose grid step'));
   const turn = s.turnStep || 15;
-  btn(snap, { icon: 'turn', cls: s.turn ? 'on' : '', tip: s.turn ? 'Drehschritt an, ' + turnText(turn) : 'Drehschritt aus', click: () => call('editor.snap', 'turn') });
-  stepDrop(snap, 'turn', turnText(turn), 'Drehschritt wählen');
-  btn(snap, { icon: 'edges', cls: s.edges ? 'on' : '', tip: 'An Kanten anderer Objekte einrasten', click: () => call('editor.snap', 'edges') });
+  btn(snap, { icon: 'turn', cls: s.turn ? 'on' : '', tip: s.turn ? t('Rotation step on, {0}', turnText(turn)) : t('Rotation step off'), click: () => call('editor.snap', 'turn') });
+  stepDrop(snap, 'turn', turnText(turn), t('Choose rotation step'));
+  btn(snap, { icon: 'edges', cls: s.edges ? 'on' : '', tip: t('Snap to edges of other objects'), click: () => call('editor.snap', 'edges') });
 
   // Each tool waits for a click into the view; the button again or Esc ends it.
   const add = fill('add-tools');
@@ -130,47 +133,48 @@ function renderToolbar(s) {
     icon, label, cls: s.pickTool === name ? 'on' : off ? 'off' : '', key: s.pickTool === name ? 'Esc' : '',
     tip: off ? offTip : tipText, click: () => call('editor.pick', name),
   });
-  tool('Remove', 'rule', 'Entfernen', 'Regel, die das angeklickte Objekt entfernt');
-  tool('Block', 'block', 'Blocker', 'Unsichtbare Wand auf die angeklickte Fläche');
-  tool('Panel', 'panel', 'Panel', 'Sichtbare Platte auf die angeklickte Fläche');
-  tool('Opening', 'opening', 'Öffnung', 'Durchgang in die angeklickte Wand', !hollow, 'Braucht eine gewählte Aushöhlen-Regel');
+  tool('Remove', 'rule', t('Remove'), t('Rule that removes the clicked object'));
+  tool('Block', 'block', t('Blocker'), t('Invisible wall on the clicked surface'));
+  tool('Panel', 'panel', t('Panel'), t('Visible plate on the clicked surface'));
+  tool('Opening', 'opening', t('Opening'), t('Passage into the clicked wall'), !hollow, t('Needs a selected hollow rule'));
   btn(add, {
-    icon: 'apply', label: 'Anwenden', badge: s.pending > 0 ? s.pending : '', cls: s.pending > 0 ? 'primary' : 'off',
-    tip: s.pending > 0 ? s.pending + ' Regeln neu bauen' : 'Keine Regel wartet', click: () => call('editor.apply'),
+    icon: 'apply', label: t('Apply'), badge: s.pending > 0 ? s.pending : '', cls: s.pending > 0 ? 'primary' : 'off',
+    tip: s.pending > 0 ? t('Rebuild {0} rules', s.pending) : t('No rule is waiting'), click: () => call('editor.apply'),
   });
 
   const end = fill('end-tools');
-  btn(end, { icon: 'top', cls: s.top ? 'on' : '', tip: 'Draufsicht', key: 'T', click: () => call('editor.top') });
-  btn(end, { icon: 'help', cls: s.help ? 'on' : '', tip: 'Alle Tasten', key: 'F1', click: () => call('editor.help') });
-  btn(end, { icon: 'play', label: 'Spielen', tip: 'Ab der Kamera spielen', key: 'Tab', click: () => s1.call('editor.play', '') });
-  btn(end, { icon: 'close', tip: 'Editor schließen', key: 'F4', click: () => s1.call('editor.close', '') });
+  btn(end, { icon: 'top', cls: s.top ? 'on' : '', tip: t('Top view'), key: 'T', click: () => call('editor.top') });
+  btn(end, { icon: 'help', cls: s.help ? 'on' : '', tip: t('All keys'), key: 'F1', click: () => call('editor.help') });
+  btn(end, { icon: 'play', label: t('Play'), tip: t('Play from the camera'), key: 'Tab', click: () => s1.call('editor.play', '') });
+  btn(end, { icon: 'close', tip: t('Close editor'), key: 'F4', click: () => s1.call('editor.close', '') });
 }
 
 /* Left dock: scene tree and catalog */
 
+/* The names in these tables are keys: they go through t() where they are shown. */
 const effects = {
-  Hide: ['hide', 'Ausblenden'], Remove: ['remove', 'Entfernen'], NoCollision: ['nocollision', 'Ohne Kollision'],
-  Hollow: ['hollow', 'Aushöhlen'], Cut: ['cut', 'Schneiden'],
+  Hide: ['hide', 'Hide'], Remove: ['remove', 'Remove'], NoCollision: ['nocollision', 'No collision'],
+  Hollow: ['hollow', 'Hollow out'], Cut: ['cut', 'Cut'],
 };
 const pointKinds = {
-  locations: ['location', 'Ort'], dealLocations: ['deal', 'Deal-Ort'], parkingLots: ['parking', 'Parkplatz'],
-  buildings: ['building', 'Gebäude'], regions: ['region', 'Region'], shops: ['shop', 'Laden'],
+  locations: ['location', 'Location'], dealLocations: ['deal', 'Deal location'], parkingLots: ['parking', 'Parking lot'],
+  buildings: ['building', 'Building'], regions: ['region', 'Region'], shops: ['shop', 'Shop'],
 };
 const copyIcon = (c) => c.kind === 'model' ? 'model' : c.kind === 'prefab' ? 'prefab' : 'copy-kind';
 
 function renderTabs(s) {
   const tabs = fill('left-tabs');
   const total = s.copies.length + (s.rules || []).length + (s.boxes || []).length + (s.points || []).length;
-  for (const [id, ic, name, count] of [['scene', 'source', 'Szene', total], ['catalog', 'prefab', 'Katalog', '']]) {
-    const t = el('div', ui.tab === id ? 'tab active' : 'tab');
-    t.appendChild(icon(ic));
-    t.appendChild(el('div', '', name));
-    if (count !== '') t.appendChild(el('div', 'count', count));
-    t.addEventListener('click', () => { ui.tab = id; render(ui.last); });
-    tabs.appendChild(t);
+  for (const [id, ic, name, count] of [['scene', 'source', t('Scene'), total], ['catalog', 'prefab', t('Catalog'), '']]) {
+    const tab = el('div', ui.tab === id ? 'tab active' : 'tab');
+    tab.appendChild(icon(ic));
+    tab.appendChild(el('div', '', name));
+    if (count !== '') tab.appendChild(el('div', 'count', count));
+    tab.addEventListener('click', () => { ui.tab = id; render(ui.last); });
+    tabs.appendChild(tab);
   }
   tabs.appendChild(el('div', 'spacer'));
-  btn(tabs, { icon: 'collapse', tip: 'Leiste einklappen', click: () => { ui.leftOpen = false; render(ui.last); } });
+  btn(tabs, { icon: 'collapse', tip: t('Collapse sidebar'), click: () => { ui.leftOpen = false; render(ui.last); } });
   document.getElementById('scene').className = ui.tab === 'scene' ? 'pane' : 'pane hidden';
   document.getElementById('catalog').className = ui.tab === 'catalog' ? 'pane' : 'pane hidden';
 
@@ -179,9 +183,9 @@ function renderTabs(s) {
   left.className = ui.leftOpen ? 'side dock' : 'side dock hidden';
   rail.className = ui.leftOpen ? 'collapsed dock hidden' : 'collapsed dock';
   rail.replaceChildren();
-  btn(rail, { icon: 'expand', tip: 'Leiste ausklappen', click: () => { ui.leftOpen = true; render(ui.last); } });
-  btn(rail, { icon: 'source', tip: 'Szene', click: () => { ui.leftOpen = true; ui.tab = 'scene'; render(ui.last); } });
-  btn(rail, { icon: 'prefab', tip: 'Katalog', click: () => { ui.leftOpen = true; ui.tab = 'catalog'; render(ui.last); } });
+  btn(rail, { icon: 'expand', tip: t('Expand sidebar'), click: () => { ui.leftOpen = true; render(ui.last); } });
+  btn(rail, { icon: 'source', tip: t('Scene'), click: () => { ui.leftOpen = true; ui.tab = 'scene'; render(ui.last); } });
+  btn(rail, { icon: 'prefab', tip: t('Catalog'), click: () => { ui.leftOpen = true; ui.tab = 'catalog'; render(ui.last); } });
 }
 
 function groupHead(tree, id, name, count, extra) {
@@ -227,20 +231,20 @@ function byGroupThenName(a, b) {
     || cmp(a.id.toLowerCase(), b.id.toLowerCase());
 }
 
-const sideName = (side) => (side === 'Main' ? 'Hauptwelt' : 'Erweiterung');
+const sideName = (side) => (side === 'Main' ? t('Main world') : t('Expansion'));
 
 /* Where a rule looks: the parent it needs, and whether a box limits it. */
 function ruleWhere(r) {
   const parts = [];
-  if (r.parent) parts.push('in ' + r.parent);
-  if (r.bounded) parts.push('mit Bereich');
+  if (r.parent) parts.push(t('in {0}', r.parent));
+  if (r.bounded) parts.push(t('with area'));
   return parts.join(', ');
 }
 
 function capped(tree, list, each) {
   const shown = ui.filter ? list : list.slice(0, MAX_ROWS);
   shown.forEach(each);
-  if (shown.length < list.length) tree.appendChild(el('div', 'sub-head', (list.length - shown.length) + ' weitere, Filter nutzen'));
+  if (shown.length < list.length) tree.appendChild(el('div', 'sub-head', t('{0} more, use the filter', list.length - shown.length)));
 }
 
 function renderTree(s) {
@@ -251,7 +255,7 @@ function renderTree(s) {
 
   // The mod lists a copy last once it is rebuilt, so an edit would make it jump; group and name keep rows still.
   const copies = s.copies.filter((c) => matches(c.id) || matches(c.owner)).sort(byGroupThenName);
-  if (groupHead(tree, 'copies', 'Objekte', copies.length)) {
+  if (groupHead(tree, 'copies', t('Objects'), copies.length)) {
     let owner = null;
     capped(tree, copies, (c) => {
       const g = c.expansion + ' / ' + c.owner;
@@ -261,10 +265,10 @@ function renderTree(s) {
   }
 
   const ruleOrder = new Map((s.rules || []).map((r, i) => [r, i]));
-  const ruleText = (r) => [r.id, r.name, r.parent, (effects[r.effect] || ['', r.effect])[1]].join(' ');
+  const ruleText = (r) => [r.id, r.name, r.parent, t((effects[r.effect] || ['', r.effect])[1])].join(' ');
   const rules = (s.rules || []).filter((r) => matches(ruleText(r))).sort((a, b) =>
     cmp(a.expansion, b.expansion) || cmp(a.side, b.side) || ruleOrder.get(a) - ruleOrder.get(b));
-  if (groupHead(tree, 'rules', 'Regeln', rules.length)) {
+  if (groupHead(tree, 'rules', t('Rules'), rules.length)) {
     let group = null;
     capped(tree, rules, (r) => {
       const g = r.expansion + ' / ' + sideName(r.side);
@@ -272,18 +276,18 @@ function renderTree(s) {
       const e = effects[r.effect] || ['rule', r.effect];
       item(tree, {
         icon: e[0], name: r.name || r.id, sub: ruleWhere(r), selected: r.key === areaKey,
-        tag: r.pending ? 'wartet' : r.stale ? 'Neuladen' : '', warn: r.pending || r.stale,
+        tag: r.pending ? t('waiting') : r.stale ? t('reload') : '', warn: r.pending || r.stale,
         click: () => call('editor.area', r.key),
       });
       for (let i = 0; i < r.openings; i++) {
         const k = r.key + '/opening/' + i;
-        item(tree, { icon: 'opening', name: 'Öffnung ' + (i + 1), deep: true, selected: k === areaKey, click: () => call('editor.area', k) });
+        item(tree, { icon: 'opening', name: t('Opening {0}', i + 1), deep: true, selected: k === areaKey, click: () => call('editor.area', k) });
       }
     });
   }
 
   const boxes = (s.boxes || []).filter((b) => matches(b.id) || matches(b.copy));
-  if (groupHead(tree, 'boxes', 'Boxen', boxes.length)) {
+  if (groupHead(tree, 'boxes', t('Boxes'), boxes.length)) {
     capped(tree, boxes, (b) => item(tree, {
       icon: b.kind === 'Block' ? 'block' : 'panel', name: b.copy + ' / ' + b.id, selected: b.key === areaKey,
       click: () => call('editor.area', b.key),
@@ -291,8 +295,8 @@ function renderTree(s) {
   }
 
   const points = (s.points || []).filter((p) => matches(p.id) || matches(p.label));
-  const open = groupHead(tree, 'points', 'Punkte', points.length, (h) => {
-    const plus = btn(h, { icon: 'plus', cls: 'add' + (ui.pointMenu ? ' on' : ''), tip: 'Punkt anlegen', click: () => {} });
+  const open = groupHead(tree, 'points', t('Points'), points.length, (h) => {
+    const plus = btn(h, { icon: 'plus', cls: 'add' + (ui.pointMenu ? ' on' : ''), tip: t('Add point'), click: () => {} });
     plus.addEventListener('click', (e) => { e.stopPropagation(); ui.pointMenu = !ui.pointMenu; ui.open.points = true; render(ui.last); });
   });
   if (open) {
@@ -301,7 +305,7 @@ function renderTree(s) {
       for (const k of ['locations', 'dealLocations', 'parkingLots', 'buildings', 'regions']) {
         const c = el('div', 'chip');
         c.appendChild(icon(pointKinds[k][0], 'small'));
-        c.appendChild(el('div', '', pointKinds[k][1]));
+        c.appendChild(el('div', '', t(pointKinds[k][1])));
         c.addEventListener('click', () => { ui.pointMenu = false; call('editor.point.new', k); });
         kinds.appendChild(c);
       }
@@ -317,22 +321,22 @@ function renderTree(s) {
   }
 }
 
-const sources = { Main: ['main', 'Hauptwelt'], Source: ['source', 'Quellszene'], Prefabs: ['prefab', 'Prefabs'], Models: ['model', 'Modelle'] };
+const sources = { Main: ['main', 'Main world'], Source: ['source', 'Source scene'], Prefabs: ['prefab', 'Prefabs'], Models: ['model', 'Models'] };
 
 function renderCatalog(s) {
   const c = s.catalog;
   if (!c) return;
   const box = fill('sources');
-  for (const t of Object.keys(sources)) {
-    const b = el('div', t === c.tab ? 'source active' : 'source');
-    b.appendChild(icon(sources[t][0]));
-    b.appendChild(el('div', '', sources[t][1]));
-    b.addEventListener('click', () => call('editor.catalog.tab', t));
+  for (const id of Object.keys(sources)) {
+    const b = el('div', id === c.tab ? 'source active' : 'source');
+    b.appendChild(icon(sources[id][0]));
+    b.appendChild(el('div', '', t(sources[id][1])));
+    b.addEventListener('click', () => call('editor.catalog.tab', id));
     box.appendChild(b);
   }
   const search = document.getElementById('cat-search');
   if (!ui.editing && c.query !== undefined && search.value !== c.query) search.value = c.query;
-  document.getElementById('cat-hint').textContent = c.hint || (c.results.length + ' Treffer, Klick setzt vor die Kamera');
+  document.getElementById('cat-hint').textContent = c.hint || t('{0} results, click to place in front of the camera', c.results.length);
   const list = fill('results');
   const ic = sources[c.tab] ? sources[c.tab][0] : 'copy-kind';
   for (const r of c.results) {
@@ -352,9 +356,9 @@ function renderCatalog(s) {
 
 function head(box, ic, name, kind, state) {
   const h = el('div', 'ihead');
-  const t = el('div', 'itile');
-  t.appendChild(icon(ic));
-  h.appendChild(t);
+  const tile = el('div', 'itile');
+  tile.appendChild(icon(ic));
+  h.appendChild(tile);
   const title = el('div', 'ititle');
   title.appendChild(el('div', 'name', name));
   title.appendChild(el('div', 'kind', kind));
@@ -362,7 +366,7 @@ function head(box, ic, name, kind, state) {
   if (state !== undefined) {
     const st = el('div', state ? 'state changed' : 'state');
     if (state) st.appendChild(el('div', 'dot'));
-    st.appendChild(el('div', '', state ? 'ungespeichert' : 'gespeichert'));
+    st.appendChild(el('div', '', state ? t('unsaved') : t('saved')));
     h.appendChild(st);
   }
   box.appendChild(h);
@@ -486,81 +490,82 @@ function note(parent, ic, text) {
 }
 
 const copyActions = [
-  ['frame', 'Fokus', 'F', () => call('editor.frame')],
-  ['drop', 'Auf Boden', 'Ende', () => call('editor.drop')],
-  ['duplicate', 'Duplizieren', 'Strg+D', () => call('editor.dup')],
-  ['delete', 'Löschen', 'Entf', () => call('editor.del'), true],
+  ['frame', 'Focus', 'F', () => call('editor.frame')],
+  ['drop', 'To ground', 'End', () => call('editor.drop')],
+  ['duplicate', 'Duplicate', 'Ctrl+D', () => call('editor.dup')],
+  ['delete', 'Delete', 'Del', () => call('editor.del'), true],
 ];
 
 function renderCopy(box, s, x) {
   const n = (s.keys || []).length;
-  const kind = x.template && x.template.indexOf('Modell') === 0 ? 'model' : x.template && x.template.indexOf('Prefab') === 0 ? 'prefab' : 'copy-kind';
+  const kind = x.kind === 'model' ? 'model' : x.kind === 'prefab' ? 'prefab' : 'copy-kind';
+  const template = x.kind === 'model' ? t('Model {0}', x.template) : x.kind === 'prefab' ? 'Prefab ' + x.template : x.template;
   if (n > 1) {
-    head(box, kind, n + ' Objekte', 'Mehrfachauswahl, zuletzt ' + x.id);
+    head(box, kind, t('{0} objects', n), t('Multiple selection, last {0}', x.id));
   } else {
     head(box, kind, x.id, x.expansion + ' / ' + x.owner, x.dirty);
-    const lage = section(box, 'LAGE');
+    const pose = section(box, t('TRANSFORM'));
     const v = el('div', 'vec');
     ['x', 'y', 'z'].forEach((a, i) => numField(v, a.toUpperCase(), a, x.position[i], 2, '', (val) => call('editor.set', a + '=' + val)));
-    lage.appendChild(v);
-    const t = el('div', 'vec');
-    numField(t, 'Drehung', 'n', x.yaw, 1, '°', (val) => call('editor.set', 'yaw=' + val));
-    numField(t, 'Größe', 'n', x.scale, 2, '×', (val) => call('editor.set', 'scale=' + val));
-    lage.appendChild(t);
-    kv(lage, 'Maße', size(x.size));
+    pose.appendChild(v);
+    const row = el('div', 'vec');
+    numField(row, t('Rotation'), 'n', x.yaw, 1, '°', (val) => call('editor.set', 'yaw=' + val));
+    numField(row, t('Size'), 'n', x.scale, 2, '×', (val) => call('editor.set', 'scale=' + val));
+    pose.appendChild(row);
+    kv(pose, t('Dimensions'), size(x.size));
   }
-  const nav = section(box, 'NAVIGATION');
-  switchRow(nav, x.obstacle, x.obstacle ? 'NPCs gehen drumherum' : 'NPCs gehen hindurch',
-    x.obstacleSet ? 'Eigene Einstellung' : 'Standard für diese Art Objekt',
+  const nav = section(box, t('NAVIGATION'));
+  switchRow(nav, x.obstacle, x.obstacle ? t('NPCs walk around it') : t('NPCs walk through it'),
+    x.obstacleSet ? t('Own setting') : t('Default for this kind of object'),
     () => call('editor.obstacle', x.obstacle ? 'off' : 'on'),
     x.obstacleSet ? () => call('editor.obstacle', 'default') : null);
   if (n <= 1) {
-    const from = section(box, 'HERKUNFT');
-    kv(from, 'Vorlage', x.template);
-    kv(from, 'Auf', x.onto);
-    kv(from, 'Ebene', x.owner);
+    const from = section(box, t('ORIGIN'));
+    kv(from, t('Template'), template);
+    kv(from, t('On'), x.onto);
+    kv(from, t('Layer'), x.owner);
   }
-  actions(box, copyActions);
+  actions(box, copyActions.map(([ic, label, key, onClick, danger]) => [ic, t(label), key.length > 1 ? t(key) : key, onClick, danger]));
 }
 
 function renderArea(box, a) {
   if (a.effect) {
     const e = effects[a.effect] || ['rule', a.effect];
-    head(box, e[0], a.name || a.label, e[1] + ', ' + sideName(a.side) + (a.parent ? ', in ' + a.parent : ''));
+    head(box, e[0], a.name || a.label, t(e[1]) + ', ' + sideName(a.side) + (a.parent ? ', ' + t('in {0}', a.parent) : ''));
     if (a.pending || a.stale) {
       const st = section(box);
-      note(st, 'warn', a.pending ? 'Wartet auf Anwenden.' : 'Alte Form bis zum Neuladen.');
+      note(st, 'warn', a.pending ? t('Waiting for Apply.') : t('Old shape until reload.'));
     }
-    const w = section(box, 'WIRKUNG');
+    const w = section(box, t('EFFECT'));
     const choices = el('div', 'choices');
     for (const k of Object.keys(effects)) {
       const c = el('div', k === a.effect ? 'chip active' : 'chip');
       c.appendChild(icon(effects[k][0], 'small'));
-      c.appendChild(el('div', '', effects[k][1]));
+      c.appendChild(el('div', '', t(effects[k][1])));
       c.addEventListener('click', () => call('editor.rule.effect', k));
       choices.appendChild(c);
     }
     w.appendChild(choices);
-    const f = section(box, 'TRIFFT');
-    textField(f, 'Name', a.name, (v) => call('editor.rule.name', v));
-    textField(f, 'Eltern', a.parent, (v) => call('editor.rule.parent', v));
-    kv(f, 'Kennung', a.key.slice(a.key.indexOf('/rule/') + 6));
-    kv(f, 'Erweiterung', a.expansion);
+    const f = section(box, t('MATCHES'));
+    textField(f, t('Name'), a.name, (v) => call('editor.rule.name', v));
+    textField(f, t('Parent'), a.parent, (v) => call('editor.rule.parent', v));
+    kv(f, t('ID'), a.key.slice(a.key.indexOf('/rule/') + 6));
+    kv(f, t('Expansion'), a.expansion);
   } else if (a.boxKind) {
-    head(box, a.boxKind === 'Block' ? 'block' : 'panel', a.label, (a.boxKind === 'Block' ? 'Blocker' : 'Panel') + ' an ' + a.copy);
+    head(box, a.boxKind === 'Block' ? 'block' : 'panel', a.label, t('{0} on {1}', a.boxKind === 'Block' ? t('Blocker') : t('Panel'), a.copy));
   } else {
-    head(box, 'opening', a.label, (a.kind === 'Window' ? 'Fenster' : 'Öffnung') + (a.ruleName ? ' in ' + a.ruleName : ''));
-    if (a.rule) actions(box, [['rule', 'Zur Regel', '', () => call('editor.area', a.rule)]]);
+    head(box, 'opening', a.label, (a.kind === 'Window' ? t('Window') : t('Opening')) + (a.ruleName ? ' ' + t('in {0}', a.ruleName) : ''));
+    if (a.rule) actions(box, [['rule', t('Go to rule'), '', () => call('editor.area', a.rule)]]);
   }
   if (a.min) {
-    const b = section(box, 'BEREICH');
-    kv(b, 'Von', a.min.map((n) => num(n, 2)).join('  '));
-    kv(b, 'Bis', a.max.map((n) => num(n, 2)).join('  '));
+    const b = section(box, t('AREA'));
+    kv(b, t('From'), a.min.map((n) => num(n, 2)).join('  '));
+    kv(b, t('To'), a.max.map((n) => num(n, 2)).join('  '));
   }
   if (a.boxKind === 'Panel') {
-    const m = section(box, 'MATERIAL');
-    kv(m, 'Aktuell', a.material || 'keins');
-    textField(m, 'Suche', a.query, (v) => call('editor.materials', v));
+    const m = section(box, t('MATERIAL'));
+    kv(m, t('Current'), a.material || t('none'));
+    textField(m, t('Search'), a.query, (v) => call('editor.materials', v));
     const mats = el('div', 'mats');
     for (const mat of a.materials || []) {
       const r = el('div', mat.name === a.material ? 'mat active' : 'mat');
@@ -576,19 +581,20 @@ function renderArea(box, a) {
 }
 
 const pointFields = {
-  dealLocations: [['name', 'Name'], ['description', 'Beschreibung'], ['region', 'Region']],
+  dealLocations: [['name', 'Name'], ['description', 'Description'], ['region', 'Region']],
   parkingLots: [['name', 'Name']],
   buildings: [['name', 'Name']],
-  shops: [['seller', 'Verkäufer'], ['choiceText', 'Dialogzeile'], ['counterReach', 'Reichweite']],
-  regions: [['standIn', 'Vertretung']],
+  shops: [['seller', 'Seller'], ['choiceText', 'Dialogue line'], ['counterReach', 'Reach']],
+  regions: [['standIn', 'Stand-in']],
 };
+const addSubLabels = { regions: 'Add corner', parkingLots: 'Add space', buildings: 'Add door' };
 
 function subLabel(kind, i) {
-  if (kind === 'parkingLots') return i === 0 ? 'Zufahrt' : 'Stellplatz ' + i;
-  if (kind === 'buildings') return 'Tür ' + (i + 1);
-  if (kind === 'regions') return 'Ecke ' + (i + 1);
-  if (kind === 'shops') return 'Theke';
-  return 'Punkt';
+  if (kind === 'parkingLots') return i === 0 ? t('Entrance') : t('Space {0}', i);
+  if (kind === 'buildings') return t('Door {0}', i + 1);
+  if (kind === 'regions') return t('Corner {0}', i + 1);
+  if (kind === 'shops') return t('Counter');
+  return t('Point');
 }
 
 function subCount(p) {
@@ -601,12 +607,12 @@ function subCount(p) {
 
 function renderPoint(box, p) {
   const k = pointKinds[p.kind] || ['location', p.kind];
-  head(box, k[0], p.label, k[1] + (p.layer ? ', in der Ebene geändert' : ', aus dem Code'));
+  head(box, k[0], p.label, t(k[1]) + ', ' + (p.layer ? t('changed in the layer') : t('from code')));
   const st = section(box);
-  note(st, 'warn', 'Wirkt nach dem nächsten Laden.');
+  note(st, 'warn', t('Takes effect after the next load.'));
 
   const n = subCount(p);
-  const where = section(box, n > 1 ? subLabel(p.kind, p.sub).toUpperCase() : 'LAGE');
+  const where = section(box, n > 1 ? subLabel(p.kind, p.sub).toUpperCase() : t('TRANSFORM'));
   if (n > 1) {
     const subs = el('div', 'choices');
     for (let i = 0; i < n; i++) {
@@ -620,63 +626,63 @@ function renderPoint(box, p) {
     const v = el('div', 'vec');
     ['x', 'y', 'z'].forEach((a, i) => numField(v, a.toUpperCase(), a, p.position[i], 2, '', null));
     where.appendChild(v);
-    kv(where, 'Richtung', num(p.yaw, 1) + '°');
+    kv(where, t('Heading'), num(p.yaw, 1) + '°');
   }
 
   const f = p.fields || {};
   const fields = pointFields[p.kind] || [];
   if (fields.length || p.kind === 'regions') {
-    const d = section(box, 'ANGABEN');
-    for (const [key, label] of fields) textField(d, label, f[key], (v) => call('editor.point.set', key + '=' + v));
+    const d = section(box, t('DETAILS'));
+    for (const [key, label] of fields) textField(d, t(label), f[key], (v) => call('editor.point.set', key + '=' + v));
     if (p.kind === 'regions')
-      switchRow(d, !!f.unlocked, f.unlocked ? 'Von Anfang an offen' : 'Muss freigeschaltet werden', '',
-        () => call('editor.point.set', 'unlocked=' + (f.unlocked ? 'nein' : 'ja')), null);
+      switchRow(d, !!f.unlocked, f.unlocked ? t('Open from the start') : t('Has to be unlocked'), '',
+        () => call('editor.point.set', 'unlocked=' + (f.unlocked ? 'false' : 'true')), null);
   }
 
   const list = [
-    ['here', 'Zur Blickmitte', '', () => call('editor.point.here')],
-    ['frame', 'In den Blick', 'F', () => call('editor.point.frame')],
-    ['walk', 'Hier spielen', '', () => s1.call('editor.point.play', '')],
+    ['here', t('To view centre'), '', () => call('editor.point.here')],
+    ['frame', t('Bring into view'), 'F', () => call('editor.point.frame')],
+    ['walk', t('Play here'), '', () => s1.call('editor.point.play', '')],
   ];
   if (p.kind === 'regions' || p.kind === 'parkingLots' || p.kind === 'buildings') {
-    list.push(['plus', subLabel(p.kind, 1).split(' ')[0], '', () => call('editor.point.add')]);
-    list.push(['minus', subLabel(p.kind, p.sub) + ' weg', '', () => call('editor.point.remove')]);
+    list.push(['plus', t(addSubLabels[p.kind]), '', () => call('editor.point.add')]);
+    list.push(['minus', t('Remove {0}', subLabel(p.kind, p.sub)), '', () => call('editor.point.remove')]);
   }
-  if (p.kind !== 'shops') list.push(['delete', 'Löschen', '', () => call('editor.point.delete'), true]);
+  if (p.kind !== 'shops') list.push(['delete', t('Delete'), '', () => call('editor.point.delete'), true]);
   actions(box, list);
 }
 
 // Every editor key. The first group also stands in the empty inspector; F1 shows them all.
 const keyGroups = [
-  ['Auswahl', [
-    ['Klick', 'Objekt wählen'],
-    ['Strg+Klick', 'zur Auswahl hinzufügen'],
-    ['Ziehen', 'Rahmen um mehrere'],
-    ['W E R', 'verschieben, drehen, skalieren'],
-    ['F', 'Auswahl in den Blick'],
-    ['Strg+S', 'speichern'],
-    ['Tab', 'spielen und zurück'],
+  ['Selection', [
+    ['Click', 'select object'],
+    ['Ctrl+Click', 'add to selection'],
+    ['Drag', 'box around several'],
+    ['W E R', 'move, rotate, scale'],
+    ['F', 'bring selection into view'],
+    ['Ctrl+S', 'save'],
+    ['Tab', 'play and back'],
   ]],
-  ['Kamera', [
-    ['Rechte Maus', 'umsehen, mit WASD fliegen'],
-    ['Q / E', 'ab und auf, beim Umsehen'],
-    ['Shift', 'schneller fliegen'],
-    ['Mausrad', 'vor und zurück'],
-    ['Alt+Ziehen', 'um die Auswahl kreisen'],
-    ['T', 'Draufsicht an und aus'],
-    ['Strg+1 bis 9', 'Kamera merken'],
-    ['1 bis 9', 'zur gemerkten Kamera'],
+  ['Camera', [
+    ['Right mouse', 'look around, fly with WASD'],
+    ['Q / E', 'down and up, while looking'],
+    ['Shift', 'fly faster'],
+    ['Mouse wheel', 'forward and back'],
+    ['Alt+Drag', 'orbit the selection'],
+    ['T', 'top view on and off'],
+    ['Ctrl+1 to 9', 'store camera'],
+    ['1 to 9', 'jump to stored camera'],
   ]],
-  ['Bearbeiten', [
-    ['Strg+Z', 'rückgängig'],
-    ['Strg+Y', 'wiederholen'],
-    ['Strg+D', 'verdoppeln'],
-    ['Entf', 'löschen'],
-    ['Ende', 'auf den Boden setzen'],
-    ['Mausrad', 'beim Setzen drehen'],
-    ['Shift+Klick', 'beim Setzen weitersetzen'],
-    ['Esc', 'zurück, zuletzt Editor schließen'],
-    ['F1', 'alle Tasten'],
+  ['Edit', [
+    ['Ctrl+Z', 'undo'],
+    ['Ctrl+Y', 'redo'],
+    ['Ctrl+D', 'duplicate'],
+    ['Del', 'delete'],
+    ['End', 'drop to ground'],
+    ['Mouse wheel', 'rotate while placing'],
+    ['Shift+Click', 'keep placing'],
+    ['Esc', 'back, last closes the editor'],
+    ['F1', 'all keys'],
   ]],
 ];
 
@@ -684,8 +690,8 @@ function keyList(rows) {
   const list = el('div', 'keys');
   for (const [k, what] of rows) {
     const r = el('div', 'keyrow');
-    r.appendChild(el('div', 'kbd', k));
-    r.appendChild(el('div', 'what', what));
+    r.appendChild(el('div', 'kbd', t(k)));
+    r.appendChild(el('div', 'what', t(what)));
     list.appendChild(r);
   }
   return list;
@@ -693,9 +699,9 @@ function keyList(rows) {
 
 function renderEmpty(box) {
   const e = el('div', 'empty');
-  e.appendChild(el('div', 'lead', 'Nichts ausgewählt.'));
+  e.appendChild(el('div', 'lead', t('Nothing selected.')));
   e.appendChild(keyList(keyGroups[0][1]));
-  e.appendChild(el('div', 'more', 'F1 zeigt alle Tasten.'));
+  e.appendChild(el('div', 'more', t('F1 shows all keys.')));
   box.appendChild(e);
 }
 
@@ -723,14 +729,14 @@ function renderOverlays(s) {
     const card = el('div', 'card');
     const top = el('div', 'row head');
     top.appendChild(icon('keys'));
-    top.appendChild(el('div', 'title', 'Tasten'));
+    top.appendChild(el('div', 'title', t('Keys')));
     top.appendChild(el('div', 'spacer'));
     top.appendChild(el('div', 'kbd', 'Esc'));
     card.appendChild(top);
     const cols = el('div', 'cols');
     for (const [name, rows] of keyGroups) {
       const col = el('div', 'col');
-      col.appendChild(el('div', 'group-name', name.toUpperCase()));
+      col.appendChild(el('div', 'group-name', t(name).toUpperCase()));
       col.appendChild(keyList(rows));
       cols.appendChild(col);
     }
@@ -772,9 +778,9 @@ function renderOverlays(s) {
     hint.appendChild(icon({ Remove: 'rule', Block: 'block', Panel: 'panel', Opening: 'opening' }[s.pickTool] || 'rule'));
     const text = el('div', 'text');
     text.appendChild(el('div', 'name', s.picking));
-    text.appendChild(el('div', 'how', 'Klick setzt, Shift+Klick setzt weiter'));
+    text.appendChild(el('div', 'how', t('Click places, Shift+Click keeps placing')));
     hint.appendChild(text);
-    btn(hint, { icon: 'close', tip: 'Abbrechen', key: 'Esc', click: () => call('editor.pick.cancel') });
+    btn(hint, { icon: 'close', tip: t('Cancel'), key: 'Esc', click: () => call('editor.pick.cancel') });
     document.body.appendChild(hint);
     overlayNodes.push(hint);
   }
@@ -787,9 +793,9 @@ function renderOverlays(s) {
     hint.appendChild(icon('prefab'));
     const text = el('div', 'text');
     text.appendChild(el('div', 'name', s.placing + (s.placeYaw ? ', ' + num(s.placeYaw, 0) + '°' : '')));
-    text.appendChild(el('div', 'how', 'Klick setzt, Mausrad dreht, Shift+Klick setzt weiter'));
+    text.appendChild(el('div', 'how', t('Click places, mouse wheel rotates, Shift+Click keeps placing')));
     hint.appendChild(text);
-    btn(hint, { icon: 'close', tip: 'Setzen abbrechen', key: 'Esc', click: () => call('editor.place.cancel') });
+    btn(hint, { icon: 'close', tip: t('Cancel placing'), key: 'Esc', click: () => call('editor.place.cancel') });
     document.body.appendChild(hint);
     overlayNodes.push(hint);
   }
@@ -815,23 +821,23 @@ function renderLog(s) {
   }
   const status = fill('status-log');
   status.appendChild(icon('log', 'small muted'));
-  status.appendChild(el('div', 'text', lines.length ? lines[lines.length - 1] : 'Noch keine Meldung.'));
+  status.appendChild(el('div', 'text', lines.length ? lines[lines.length - 1] : t('No messages yet.')));
   const right = fill('status-right');
   const n = (s.keys || []).length;
-  if (n > 0) right.appendChild(el('div', 'on', n === 1 ? '1 Objekt gewählt' : n + ' Objekte gewählt'));
+  if (n > 0) right.appendChild(el('div', 'on', n === 1 ? t('1 object selected') : t('{0} objects selected', n)));
   const marks = s.bookmarks || [];
   if (marks.length) {
     const row = el('div', 'marks');
     row.appendChild(icon('bookmark', 'small muted'));
     for (const m of marks) {
       const chip = el('div', 'mark', m);
-      tip(chip, 'Zur gemerkten Kamera ' + m, String(m));
+      tip(chip, t('Jump to stored camera {0}', m), String(m));
       chip.addEventListener('click', () => call('editor.bookmark', m));
       row.appendChild(chip);
     }
     right.appendChild(row);
   }
-  right.appendChild(el('div', s.top ? 'on' : '', s.top ? 'Draufsicht' : 'Kamera ' + num(s.speed || 0, 1) + ' m/s'));
+  right.appendChild(el('div', s.top ? 'on' : '', s.top ? t('Top view') : t('Camera {0} m/s', num(s.speed || 0, 1))));
 }
 
 function render(s) {
@@ -877,5 +883,4 @@ for (const id of ['toolbar', 'left', 'left-collapsed', 'inspector', 'logpane', '
   document.getElementById(id).addEventListener('click', () => {});
 }
 
-s1.on('editor.changed', (payload) => render(parse(payload)));
-render(parse(s1.call('editor.state', '')));
+s1.on('editor.changed', (payload) => render(parse(payload)));render(parse(s1.call('editor.state', '')));

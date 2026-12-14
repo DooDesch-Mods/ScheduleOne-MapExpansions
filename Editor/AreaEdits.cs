@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using Il2CppInterop.Runtime;
 using MapExpansions.Lifecycle;
 using MapExpansions.World;
@@ -8,7 +9,7 @@ namespace MapExpansions.Editor
 {
     /// <summary>
     /// Steps on rules and on the boxes of copies. Hiding rules apply at once. Rules that change meshes or colliders
-    /// (hollow, cut and the like) wait until "Anwenden", because each one rebuilds what it touches. Hollow rules can be
+    /// (hollow, cut and the like) wait until "Apply", because each one rebuilds what it touches. Hollow rules can be
     /// taken back alone; the other expensive ones stay in the world until it is built again.
     /// </summary>
     internal static class AreaEdits
@@ -24,7 +25,7 @@ namespace MapExpansions.Editor
         internal static bool IsPending(string exp, string key) => Pending.Contains((exp, key));
         internal static bool IsStale(string exp, string key) => Stale.Contains((exp, key));
 
-        /// <summary>Effects that rebuild what they touch, so they wait for "Anwenden".</summary>
+        /// <summary>Effects that rebuild what they touch, so they wait for "Apply".</summary>
         internal static bool Expensive(ObjectEffect e) => e is not (ObjectEffect.Hide or ObjectEffect.NoCollision or ObjectEffect.Remove);
 
         internal static void Forget()
@@ -78,7 +79,7 @@ namespace MapExpansions.Editor
                 if (Expensive(v.Effect))
                 {
                     Pending.Add((exp, key));
-                    Core.Log.Msg($"rule ({why}): '{exp}' {v} is {v.Effect}; it waits for Anwenden ({Pending.Count} waiting)");
+                    Core.Log.Msg($"rule ({why}): '{exp}' {v} is {v.Effect}; it waits for Apply ({Pending.Count} waiting)");
                 }
                 else ObjectRules.ApplyOne(b, BuildPipeline.Index, v);
             }
@@ -104,7 +105,7 @@ namespace MapExpansions.Editor
             {
                 Stale.Add((b.Id, cur.Key));
                 Core.Log.Warning($"rule ({why}): '{b.Id}' {cur} ({cur.Effect}) cannot be taken back alone; it stays in the world until the save is loaded again");
-                Panel.Note($"{cur.Key}: alte Form bleibt bis zum Neuladen");
+                Panel.Note(L10n.T("{0}: the old shape stays until reload", cur.Key));
             }
         }
 
@@ -262,7 +263,7 @@ namespace MapExpansions.Editor
                         Core.Log.Warning($"box ({why}): '{a}' is gone; nothing to delete");
                         return false;
                     }
-                    done = Edits.Run(BoxEditOf(a, box, null, $"{a.Label} gelöscht"), why);
+                    done = Edits.Run(BoxEditOf(a, box, null, L10n.T("{0} deleted", a.Label)), why);
                     break;
                 }
                 case AreaKind.Rule:
@@ -274,14 +275,14 @@ namespace MapExpansions.Editor
                         Core.Log.Warning($"rule ({why}): '{a}' is gone; nothing to delete");
                         return false;
                     }
-                    done = Edits.Run(EditOf(b, r, null, r.Key, $"{a.Label} gelöscht"), why);
+                    done = Edits.Run(EditOf(b, r, null, r.Key, L10n.T("{0} deleted", a.Label)), why);
                     break;
                 }
                 case AreaKind.Opening:
-                    done = ChangeRule(a, r => r.Openings.RemoveAt(a.Index), $"{a.Label} gelöscht", why);
+                    done = ChangeRule(a, r => r.Openings.RemoveAt(a.Index), L10n.T("{0} deleted", a.Label), why);
                     break;
                 default:
-                    done = ChangeRule(a, r => r.Windows.RemoveAt(a.Index), $"{a.Label} gelöscht", why);
+                    done = ChangeRule(a, r => r.Windows.RemoveAt(a.Index), L10n.T("{0} deleted", a.Label), why);
                     break;
             }
             if (done) Areas.Deselect("deleted");
@@ -322,7 +323,7 @@ namespace MapExpansions.Editor
             if (!found)
             {
                 Core.Log.Warning($"aim ({why}): nothing{(accept == null ? "" : " that fits")} within 300 m {where}");
-                Panel.Note(ray == null ? "In der Bildmitte liegt nichts." : "Unter dem Mauszeiger liegt nichts Passendes.");
+                Panel.Note(ray == null ? L10n.T("Nothing in the middle of the view.") : L10n.T("Nothing suitable under the cursor."));
                 return false;
             }
             Core.Log.Msg($"aim ({why}): '{MeshCarver.Path(hit.transform)}' at {hit.point}, {hit.distance:0.0} m {where}, normal {hit.normal}");
@@ -371,7 +372,7 @@ namespace MapExpansions.Editor
             if (copy != null)
             {
                 Core.Log.Warning($"rule ({why}): '{Copies.Key(copy)}' is a placed copy; rules leave copies alone");
-                Panel.Note("Das ist eine eigene Kopie. Löschen mit Entf.");
+                Panel.Note(L10n.T("This is your own copy. Delete it with Del."));
                 return false;
             }
             var target = ExpansionOf(t) ?? BuildPipeline.All.FirstOrDefault();
@@ -388,7 +389,7 @@ namespace MapExpansions.Editor
             var key = stem;
             for (int n = 2; hide.Any(x => x.Key == key); n++) key = $"{stem}-{n}";
             rule.Id = key;
-            if (!Edits.Run(EditOf(target, null, rule, key, $"Regel {key} angelegt"), why)) return false;
+            if (!Edits.Run(EditOf(target, null, rule, key, L10n.T("Rule {0} created", key)), why)) return false;
             Areas.Select(AreaRef.OfRule(target.Id, key), why);
             return true;
         }
@@ -402,7 +403,7 @@ namespace MapExpansions.Editor
             if (!quiet)
             {
                 Core.Log.Warning($"opening ({why}): select a hollow rule first; {(a == null ? "nothing" : a.ToString())} is selected");
-                Panel.Note("Erst eine Aushöhlen-Regel auswählen.");
+                Panel.Note(L10n.T("Select a hollow rule first."));
             }
             return null;
         }
@@ -436,7 +437,7 @@ namespace MapExpansions.Editor
             var local = ToLocal(AreaRef.RuleMatrix(a.Built, r), OpeningWorld(hit, why, false));
             int index = r.Openings.Count;
             var rule = new AreaRef { Kind = AreaKind.Rule, Expansion = a.Expansion, Rule = a.Rule };
-            if (!ChangeRule(rule, x => x.Openings.Add(local), $"Öffnung {index + 1} in {a.Rule}", why)) return false;
+            if (!ChangeRule(rule, x => x.Openings.Add(local), L10n.T("Opening {0} in {1}", index + 1, a.Rule), why)) return false;
             Areas.Select(new AreaRef { Kind = AreaKind.Opening, Expansion = a.Expansion, Rule = a.Rule, Index = index }, why);
             return true;
         }
@@ -486,7 +487,7 @@ namespace MapExpansions.Editor
             if (ray == null && BoxCopy(null) == null)
             {
                 Core.Log.Warning($"box ({why}): select the copy that gets the {kind} first");
-                Panel.Note("Erst eine Kopie auswählen.");
+                Panel.Note(L10n.T("Select a copy first."));
                 return false;
             }
             if (!Aim(ray, out var hit, why)) return false;
@@ -494,7 +495,7 @@ namespace MapExpansions.Editor
             if (p == null)
             {
                 Core.Log.Warning($"box ({why}): '{MeshCarver.Path(hit.transform)}' is part of no copy and no copy is selected; the {kind} has nothing to belong to");
-                Panel.Note("Auf eine Kopie klicken oder erst eine Kopie auswählen.");
+                Panel.Note(L10n.T("Click a copy or select one first."));
                 return false;
             }
             var local = BoxLocal(kind, p, hit);
@@ -510,7 +511,7 @@ namespace MapExpansions.Editor
             for (int k = 2; d.Boxes.Any(x => x.Id == id); k++) id = $"{stem}-{k}";
             var a = AreaRef.OfBox(p.Expansion.Id, p.LayerOwner, d.Id, id);
             var box = new BoxDefinition { Id = id, Kind = kind, Box = local, Material = material };
-            if (!Edits.Run(BoxEditOf(a, null, box, $"{kind} {id} an {d.Id}"), why)) return false;
+            if (!Edits.Run(BoxEditOf(a, null, box, L10n.T("{0} {1} on {2}", kind == MapExpansions.BoxKind.Block ? L10n.T("Blocker") : L10n.T("Panel"), id, d.Id)), why)) return false;
             Areas.Select(a, why);
             return true;
         }
@@ -566,7 +567,7 @@ namespace MapExpansions.Editor
             if (Pending.Count == 0)
             {
                 Core.Log.Msg($"apply ({why}): no rule waits");
-                Panel.Note("Nichts anzuwenden.");
+                Panel.Note(L10n.T("Nothing to apply."));
                 return 0;
             }
             int done = 0;
@@ -584,7 +585,7 @@ namespace MapExpansions.Editor
                 done++;
             }
             Core.Log.Msg($"apply ({why}): {done} rules applied; {Stale.Count} older forms stay until the save is loaded again");
-            Panel.Note(Stale.Count > 0 ? $"{done} Regeln angewendet. {Stale.Count} alte Formen bleiben bis zum Neuladen." : $"{done} Regeln angewendet.");
+            Panel.Note(Stale.Count > 0 ? L10n.T("Rules applied: {0}. Old shapes kept until reload: {1}.", done, Stale.Count) : L10n.T("Rules applied: {0}.", done));
             return done;
         }
 

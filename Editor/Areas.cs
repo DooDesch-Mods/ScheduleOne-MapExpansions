@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using MapExpansions.Lifecycle;
 using MapExpansions.World;
 using UnityEngine;
@@ -105,10 +106,10 @@ namespace MapExpansions.Editor
 
         public string Label => Kind switch
         {
-            AreaKind.Rule => $"Regel {Rule}",
-            AreaKind.Opening => $"Öffnung {Index + 1} von {Rule}",
-            AreaKind.Window => $"Fenster {Index + 1} von {Rule}",
-            _ => $"{BoxDef?.Kind.ToString() ?? "Box"} {Box} an {Copy}",
+            AreaKind.Rule => L10n.T("Rule {0}", Rule),
+            AreaKind.Opening => L10n.T("Opening {0} of {1}", Index + 1, Rule),
+            AreaKind.Window => L10n.T("Window {0} of {1}", Index + 1, Rule),
+            _ => L10n.T("{0} {1} on {2}", BoxDef?.Kind == MapExpansions.BoxKind.Block ? L10n.T("Blocker") : BoxDef?.Kind == MapExpansions.BoxKind.Panel ? L10n.T("Panel") : "Box", Box, Copy),
         };
 
         public static AreaRef OfRule(string expansion, string rule) => new() { Kind = AreaKind.Rule, Expansion = expansion, Rule = rule };
@@ -194,11 +195,11 @@ namespace MapExpansions.Editor
             if (!a.Get(out var local, out var m))
             {
                 Core.Log.Warning($"area ({why}): {a} has no box to edit (a rule without area, or a box of a copy that is not built); it is selected without a gizmo");
-                Panel.Note("Ausgewählt: " + a.Label);
+                Panel.Note(L10n.T("Selected: {0}", a.Label));
                 return;
             }
             Core.Log.Msg($"area ({why}): {a} selected, local {local.min} to {local.max}, world centre {m.MultiplyPoint3x4(local.center)}");
-            Panel.Note("Ausgewählt: " + a.Label);
+            Panel.Note(L10n.T("Selected: {0}", a.Label));
         }
 
         internal static void Deselect(string why)
@@ -381,7 +382,7 @@ namespace MapExpansions.Editor
                 Core.Log.Msg($"area: {a} kept its size");
                 return;
             }
-            string what = handle < 6 ? $"{a.Label}: Seite verschoben" : $"{a.Label} verschoben";
+            string what = handle < 6 ? L10n.T("{0}: side moved", a.Label) : L10n.T("{0} moved", a.Label);
             AreaEdits.SetBox(a, after, what, "drag");
         }
 

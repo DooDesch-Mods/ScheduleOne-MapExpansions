@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using System.Text.Json.Nodes;
 using MapExpansions.Lifecycle;
 using MapExpansions.World;
@@ -45,14 +46,15 @@ namespace MapExpansions.Editor
         private const float PickPixels = 18f;
         private const float DragPixels = 4f;
 
-        internal static readonly Dictionary<string, string> KindLabels = new()
+        internal static string KindLabel(string kind) => kind switch
         {
-            [Layers.LocationsKind] = "Ort",
-            [Layers.RegionsKind] = "Region",
-            [Layers.DealsKind] = "Deal-Ort",
-            [Layers.LotsKind] = "Parkplatz",
-            [Layers.BuildingsKind] = "Gebäude",
-            [Layers.ShopsKind] = "Laden",
+            Layers.LocationsKind => L10n.T("Location"),
+            Layers.RegionsKind => L10n.T("Region"),
+            Layers.DealsKind => L10n.T("Deal location"),
+            Layers.LotsKind => L10n.T("Parking lot"),
+            Layers.BuildingsKind => L10n.T("Building"),
+            Layers.ShopsKind => L10n.T("Shop"),
+            _ => kind,
         };
 
         private static readonly Dictionary<string, Color> KindColors = new()
@@ -132,13 +134,13 @@ namespace MapExpansions.Editor
             if (r == null)
             {
                 Core.Log.Msg($"point play ({why}): no point selected");
-                Panel.Note("Kein Punkt gewählt.");
+                Panel.Note(L10n.T("No point selected."));
                 return;
             }
             if (!WorldOf(r, out var at, out _))
             {
                 Core.Log.Warning($"point play ({why}): {r} is not in a built expansion");
-                Panel.Note("Der Punkt liegt in keiner gebauten Erweiterung.");
+                Panel.Note(L10n.T("The point is in no built expansion."));
                 return;
             }
             EditorMode.Play(why, at);
@@ -148,14 +150,14 @@ namespace MapExpansions.Editor
 
         internal static string SubLabel(string kind, int sub) => kind switch
         {
-            Layers.LotsKind => sub == 0 ? "Zufahrt" : $"Stellplatz {sub}",
-            Layers.BuildingsKind => $"Tür {sub + 1}",
-            Layers.RegionsKind => $"Ecke {sub + 1}",
-            Layers.ShopsKind => "Theke",
-            _ => "Punkt",
+            Layers.LotsKind => sub == 0 ? L10n.T("Entrance") : L10n.T("Space {0}", sub),
+            Layers.BuildingsKind => L10n.T("Door {0}", sub + 1),
+            Layers.RegionsKind => L10n.T("Corner {0}", sub + 1),
+            Layers.ShopsKind => L10n.T("Counter"),
+            _ => L10n.T("Point"),
         };
 
-        internal static string Label(PointRef r) => $"{KindLabels.GetValueOrDefault(r.Kind, r.Kind)} {r.Id}";
+        internal static string Label(PointRef r) => $"{KindLabel(r.Kind)} {r.Id}";
 
         /// <summary>The points of one entry in its own coordinates, as the definition holds them now.</summary>
         private static List<LocalPoint> SubPoints(ExpansionDefinition def, string kind, string id)
@@ -253,7 +255,7 @@ namespace MapExpansions.Editor
             Current = r;
             if (WorldOf(r, out var w, out _)) Core.Log.Msg($"point ({why}): {r} selected at {w}");
             else Core.Log.Warning($"point ({why}): {r} names no point of a built expansion; it is selected without a marker");
-            Panel.Note("Ausgewählt: " + Label(r) + ", " + SubLabel(r.Kind, r.Sub));
+            Panel.Note(L10n.T("Selected: {0}", Label(r) + ", " + SubLabel(r.Kind, r.Sub)));
         }
 
         internal static void Deselect(string why)
@@ -469,7 +471,7 @@ namespace MapExpansions.Editor
                 to.x = Mathf.Round(to.x / Snap.GridStep) * Snap.GridStep;
                 to.z = Mathf.Round(to.z / Snap.GridStep) * Snap.GridStep;
             }
-            MoveTo(r, to, yaw, $"{Label(r)}: {SubLabel(r.Kind, r.Sub)} verschoben", "drag");
+            MoveTo(r, to, yaw, L10n.T("{0}: {1} moved", Label(r), SubLabel(r.Kind, r.Sub)), "drag");
         }
 
         private static void CancelDrag(string why)
@@ -535,7 +537,7 @@ namespace MapExpansions.Editor
             if (b == null)
             {
                 Core.Log.Warning($"point ({why}): nothing is selected or its expansion is not built; nothing changed");
-                Panel.Note("Kein Punkt ausgewählt.");
+                Panel.Note(L10n.T("No point selected."));
                 return false;
             }
             var before = Layers.PointEntry(b.Definition, r.Kind, r.Id);
@@ -630,10 +632,10 @@ namespace MapExpansions.Editor
             if (r == null || !ViewPoint(out var at, out float yaw))
             {
                 Core.Log.Warning($"point ({why}): no point is selected or there is no editor camera");
-                Panel.Note("Kein Punkt ausgewählt.");
+                Panel.Note(L10n.T("No point selected."));
                 return false;
             }
-            return MoveTo(r, at, yaw, $"{Label(r)}: {SubLabel(r.Kind, r.Sub)} an die Blickmitte", why);
+            return MoveTo(r, at, yaw, L10n.T("{0}: {1} to the view centre", Label(r), SubLabel(r.Kind, r.Sub)), why);
         }
 
         /// <summary>A new entry at the view centre. Shops cannot be made here: they need copies and a seller from the code.</summary>
@@ -642,7 +644,7 @@ namespace MapExpansions.Editor
             if (kind == Layers.ShopsKind || !Layers.PointKinds.Contains(kind))
             {
                 Core.Log.Warning($"point ({why}): '{kind}' cannot be made in the editor; it takes {string.Join(", ", Layers.PointKinds.Where(k => k != Layers.ShopsKind))}");
-                Panel.Note("Läden kommen aus dem Code.");
+                Panel.Note(L10n.T("Shops come from code."));
                 return false;
             }
             if (!ViewPoint(out var at, out float yaw))
@@ -666,7 +668,7 @@ namespace MapExpansions.Editor
             if (Layers.PointEntry(def, kind, id) != null)
             {
                 Core.Log.Warning($"point ({why}): '{b.Id}' has a {kind} '{id}' already");
-                Panel.Note($"{KindLabels[kind]} {id} gibt es schon.");
+                Panel.Note(L10n.T("{0} {1} already exists.", KindLabel(kind), id));
                 return false;
             }
             var p = ToLocal(b, kind, at, yaw);
@@ -702,7 +704,7 @@ namespace MapExpansions.Editor
             {
                 Expansion = b.Id, Kind = kind, Id = id, Before = null, After = e,
                 LayerBefore = false, RemovedBefore = false, LayerAfter = true, RemovedAfter = false,
-                What = $"{KindLabels[kind]} {id} angelegt",
+                What = L10n.T("{0} {1} created", KindLabel(kind), id),
             }, why);
         }
 
@@ -720,7 +722,7 @@ namespace MapExpansions.Editor
             if (r == null || name == null)
             {
                 Core.Log.Warning($"point ({why}): {(r == null ? "nothing is selected" : r.Kind + " has one point only")}; nothing added");
-                Panel.Note("Hier gibt es nichts hinzuzufügen.");
+                Panel.Note(L10n.T("There is nothing to add here."));
                 return false;
             }
             int at = 0;
@@ -756,7 +758,7 @@ namespace MapExpansions.Editor
                 a.Insert(i + 1, copy);
                 at = r.Kind == Layers.LotsKind ? i + 2 : i + 1;
                 return true;
-            }, $"{Label(r)}: {SubLabel(r.Kind, 1).Split(' ')[0]} hinzugefügt", why, () => at);
+            }, L10n.T(r.Kind == Layers.LotsKind ? "{0}: space added" : r.Kind == Layers.BuildingsKind ? "{0}: door added" : "{0}: corner added", Label(r)), why, () => at);
         }
 
         /// <summary>Takes the selected corner, spot or door out; a region keeps three corners, a building one door.</summary>
@@ -778,7 +780,7 @@ namespace MapExpansions.Editor
             if (name == null || index < 0)
             {
                 Core.Log.Warning($"point ({why}): {r} is the main point of its entry; delete the entry instead");
-                Panel.Note("Das ist der Hauptpunkt. Ganzen Eintrag löschen.");
+                Panel.Note(L10n.T("This is the main point. Delete the whole entry."));
                 return false;
             }
             return Change(r, e =>
@@ -787,12 +789,12 @@ namespace MapExpansions.Editor
                 if (a.Count <= min)
                 {
                     Core.Log.Warning($"point ({why}): {r.EntryKey} needs at least {min} of them; nothing taken out");
-                    Panel.Note($"Mindestens {min} nötig.");
+                    Panel.Note(L10n.T("At least {0} needed.", min));
                     return false;
                 }
                 a.RemoveAt(index);
                 return true;
-            }, $"{Label(r)}: {SubLabel(r.Kind, r.Sub)} entfernt", why, () => Math.Max(0, r.Sub - 1));
+            }, L10n.T("{0}: {1} removed", Label(r), SubLabel(r.Kind, r.Sub)), why, () => Math.Max(0, r.Sub - 1));
         }
 
         /// <summary>Takes the selected entry out. A code entry is written as a removal, a layer entry just goes.</summary>
@@ -808,7 +810,7 @@ namespace MapExpansions.Editor
             if (r.Kind == Layers.ShopsKind)
             {
                 Core.Log.Warning($"point ({why}): shop '{r.Id}' comes from the code and cannot be deleted here");
-                Panel.Note("Läden kommen aus dem Code.");
+                Panel.Note(L10n.T("Shops come from code."));
                 return false;
             }
             var before = Layers.PointEntry(b.Definition, r.Kind, r.Id);
@@ -818,7 +820,7 @@ namespace MapExpansions.Editor
             {
                 Expansion = r.Expansion, Kind = r.Kind, Id = r.Id, Before = before, After = null,
                 LayerBefore = state.Points.Contains((r.Kind, r.Id)), RemovedBefore = false, LayerAfter = false, RemovedAfter = code,
-                SubBefore = r.Sub, What = $"{Label(r)} gelöscht",
+                SubBefore = r.Sub, What = L10n.T("{0} deleted", Label(r)),
             }, why);
         }
 
@@ -854,7 +856,7 @@ namespace MapExpansions.Editor
                 // The field is the local facing; MoveTo takes the world facing.
                 var b = r.Built;
                 float baseYaw = InFrame(r.Kind) ? b.Frame.Rotation.eulerAngles.y : b.Root.transform.eulerAngles.y;
-                return MoveTo(r, w, baseYaw + yaw, $"{Label(r)}: Richtung {yaw:0}", why);
+                return MoveTo(r, w, baseYaw + yaw, L10n.T("{0}: heading {1}", Label(r), yaw.ToString("0")), why);
             }
             return Change(r, e =>
             {
