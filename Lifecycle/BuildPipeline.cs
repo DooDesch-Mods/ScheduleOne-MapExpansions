@@ -326,6 +326,7 @@ namespace MapExpansions.Lifecycle
             TunnelShadows.Clear();
             WeatherCover.Clear();
             SeparateViews.Clear();
+            TerrainPixelError.Clear();
             PhoneMap.Reset();
             SlopeAssist.Clear();
             PhysicsBounds.Restore("teardown");

@@ -60,6 +60,7 @@ namespace MapExpansions.Debug
     /// mxviews [on|off]                which world the camera's side draws, or separate the views on and off
     /// mxhide filter [on]              stop (or resume) drawing renderers and terrains whose path contains filter
     /// mxterrain filter [pixelError]   render settings of terrains whose name contains filter, optionally a new pixel error
+    /// mxterrainlod filter [fix]        compare stored terrain LOD error with a fresh computation; fix keeps the fresh data
     /// mxsplat x z [gpu]               paint layer weights under a point, from the CPU copy or from what the GPU draws
     /// mxquality [level]               the quality level, or switch to a level by index or name
     /// mxproperty code                 ownership, grids, loading docks, idle points and employees of a property
@@ -203,6 +204,7 @@ namespace MapExpansions.Debug
                     case "mxsplat" when parts.Length > 2: Splat(F(parts[1]), F(parts[2]), parts.Length > 3 && parts[3] == "gpu"); break;
                     case "mxquality": Quality(parts.Length > 1 ? parts[1] : null); break;
                     case "mxterrain" when parts.Length > 1: TerrainInfo(parts[1], parts.Length > 2 ? F(parts[2]) : -1f); break;
+                    case "mxterrainlod" when parts.Length > 1: TerrainLod(parts[1], parts.Length > 2 && parts[2] == "fix"); break;
                     case "mxwalk" when parts.Length > 2: MelonCoroutines.Start(Walk(F(parts[1]), F(parts[2]))); break;
                     case "mxray" when parts.Length > 6: Ray(V(parts, 1), V(parts, 4)); break;
                     case "mxcollider" when parts.Length > 2: Colliders(string.Join(" ", parts, 1, parts.Length - 2), parts[^1] == "on"); break;
@@ -1338,7 +1340,7 @@ namespace MapExpansions.Debug
                 n++;
                 if (pixelError >= 0f) t.heightmapPixelError = pixelError;
                 var td = t.terrainData;
-                Core.Log.Msg($"[dev] mxterrain '{t.name}': pixel error {t.heightmapPixelError:0.##}, max LOD {t.heightmapMaximumLOD}, " +
+                Core.Log.Msg($"[dev] mxterrain '{t.name}' at {t.transform.position}: pixel error {t.heightmapPixelError:0.##}, max LOD {t.heightmapMaximumLOD}, " +
                              $"instanced {t.drawInstanced}, basemap distance {t.basemapDistance:0}, heightmap res {td?.heightmapResolution}, " +
                              $"holes res {td?.holesResolution}, holes compressed {td?.enableHolesTextureCompression}, size {td?.size}");
             }
@@ -1348,6 +1350,55 @@ namespace MapExpansions.Debug
                 QualitySettings.terrainPixelError = pixelError;
             Core.Log.Msg($"[dev] mxterrain: quality '{QualitySettings.names[QualitySettings.GetQualityLevel()]}' overrides " +
                          $"{QualitySettings.terrainQualityOverrides}, pixel error {QualitySettings.terrainPixelError:0.##}");
+        }
+
+        /// <summary>
+        /// Compares a terrain's per-patch level-of-detail error with a fresh computation from its heightmap. The
+        /// engine picks a coarser mesh for a patch whose stored error is too small, so stale error data makes the
+        /// ground jump when the patch finally refines. Without "fix" the stored error is put back after the measurement.
+        /// </summary>
+        private static void TerrainLod(string filter, bool fix)
+        {
+            int n = 0;
+            foreach (var t in Object.FindObjectsOfType<Terrain>(true))
+            {
+                if (t == null || t.name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var td = t.terrainData;
+                if (td == null)
+                {
+                    Core.Log.Warning($"[dev] mxterrainlod '{t.name}': no terrain data");
+                    continue;
+                }
+                n++;
+                float[] before = Copy(td.GetMaximumHeightError());
+                int res = td.heightmapResolution;
+                td.DirtyHeightmapRegion(new RectInt(0, 0, res, res), TerrainHeightmapSyncControl.HeightAndLod);
+                float[] after = Copy(td.GetMaximumHeightError());
+                int changed = 0, tooSmall = 0;
+                float maxDiff = 0f, maxBefore = 0f, maxAfter = 0f;
+                for (int i = 0; i < Math.Min(before.Length, after.Length); i++)
+                {
+                    float d = after[i] - before[i];
+                    maxBefore = Math.Max(maxBefore, before[i]);
+                    maxAfter = Math.Max(maxAfter, after[i]);
+                    if (Math.Abs(d) <= 1e-5f) continue;
+                    changed++;
+                    if (d > 0f) tooSmall++;
+                    maxDiff = Math.Max(maxDiff, Math.Abs(d));
+                }
+                if (!fix && before.Length == after.Length) td.OverrideMaximumHeightError(before);
+                Core.Log.Msg($"[dev] mxterrainlod '{t.name}' at {t.transform.position}: {changed} of {after.Length} patch errors differ from a fresh " +
+                             $"computation ({tooSmall} stored too small), largest difference {maxDiff:0.###}, largest error stored {maxBefore:0.###} " +
+                             $"fresh {maxAfter:0.###}; {(fix ? "fresh data kept" : "stored data put back")}");
+            }
+            if (n == 0) Core.Log.Warning($"[dev] mxterrainlod: no terrain name contains '{filter}'");
+
+            static float[] Copy(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<float> a)
+            {
+                var r = new float[a?.Length ?? 0];
+                for (int i = 0; i < r.Length; i++) r[i] = a[i];
+                return r;
+            }
         }
 
         private static void Line(float ax, float az, float bx, float bz, float step, float fromY)

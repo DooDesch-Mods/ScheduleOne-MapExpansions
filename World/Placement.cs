@@ -68,6 +68,7 @@ namespace MapExpansions.World
                 terrains++;
                 t.transform.rotation = Quaternion.identity;
                 if (TerrainOps.Rotate(t, b.Frame, b)) turned++;
+                if (b.Definition.TerrainPixelError > 0f) TerrainPixelError.Request(t, b.Definition.TerrainPixelError, b.Id);
             }
 
             string line = $"place: '{b.Id}' at {b.Frame} in {sw.ElapsedMilliseconds} ms (copy {cloneMs} ms): {batched} batched renderers, " +

@@ -88,6 +88,14 @@ namespace MapExpansions
         public float MinimumWorldHeight { get; set; } = -5f;
 
         /// <summary>
+        /// The pixel error the expansion's terrains are drawn at, or 0 for the quality level's (65 to 150 in this game).
+        /// A source whose terrain reaches over its road meshes, such as drifting sand, needs a small value: at the
+        /// quality level's error far patches have so few triangles that they bury the roads and change shape as the
+        /// camera moves. A smaller value draws more terrain triangles.
+        /// </summary>
+        public float TerrainPixelError { get; set; }
+
+        /// <summary>
         /// Each world is drawn only while the camera is on its side, as if the other were not there: in the expansion the
         /// main world's map is not drawn, in the main world the expansion is not drawn. The side changes in the middle of
         /// each connection's built stretch, where neither end can be seen; the connections are always drawn. For an

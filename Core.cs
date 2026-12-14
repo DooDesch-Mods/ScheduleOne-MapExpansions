@@ -47,6 +47,7 @@ namespace MapExpansions
             World.SkyOutsideBounds.Tick();
             World.PhoneMap.Tick();
             World.SeparateViews.Tick();
+            World.TerrainPixelError.Tick();
             World.Properties.Tick();
             World.MainCopies.Tick();
             World.SwitchedLamps.Tick();
