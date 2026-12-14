@@ -78,7 +78,7 @@ def build_motel(run):
     return built
 
 
-def restart_client(run, log_file, window, timeout, stall=0):
+def restart_client(run, log_file, window, timeout, stall=0, expect_stuck=False):
     """LocalLobby's own join (folder-join.py join_locallobby) with Unity's -logFile and the window switch."""
     host_file = os.path.join(run.host.root, "UserData", "LocalLobby", "lobby.txt")
     if not os.path.isfile(host_file):
@@ -108,6 +108,9 @@ def restart_client(run, log_file, window, timeout, stall=0):
     subprocess.Popen([exe, "--join", "-logFile", log_file], cwd=run.client.root, env=env)
     print("      client launched with --join for lobby %s, window %s, player log %s" % (lobby, window, log_file), flush=True)
     ready, last = run.client.wait_ready(timeout=timeout, say=lambda s: None)
+    if expect_stuck:
+        return run.check("client stays on the loading screen after the drop (before case)", not ready,
+                         "reached the world" if ready else "last log line: %s" % last)
     return run.check("client finishes the join", ready, "stuck after %d s; last log line: %s" % (timeout, last) if not ready else "")
 
 
@@ -149,7 +152,7 @@ def main():
     client_log = Log(run.client)
     player_log = os.path.join(run.client.root, "join-window-player.log")
     began = time.time()
-    joined = restart_client(run, player_log, args.window, args.timeout, args.stall)
+    joined = restart_client(run, player_log, args.window, args.timeout, args.stall, args.expect_kick)
     print("      client in the world after %d s" % (time.time() - began), flush=True)
     time.sleep(args.settle)
     if args.hold:
