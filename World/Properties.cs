@@ -140,8 +140,9 @@ namespace MapExpansions.World
                     Core.Log.Msg($"properties: '{d.Code}' drops parking lot '{lot.name}'; NPC cars park in the original");
                     Object.DestroyImmediate(lot.gameObject);
                 }
-            foreach (var sp in go.GetComponentsInChildren<SavePoint>(true))
-                if (sp != null) Object.DestroyImmediate(sp.gameObject);
+            // The copy keeps the original's save point, so the player can save there as at home.
+            int savePoints = go.GetComponentsInChildren<SavePoint>(true).Length;
+            Core.Log.Msg($"properties: '{d.Code}' keeps {savePoints} save point(s) of the template");
             foreach (var path in d.Exclude)
             {
                 var part = go.transform.Find(path);
@@ -361,8 +362,9 @@ namespace MapExpansions.World
 
         /// <summary>
         /// In a mirrored copy every transform is left-handed. The game reads grids as tile frames and points as
-        /// position plus facing, so those get a proper frame again: the same place, facing mirrored. A grid's tiles
-        /// fill the mirrored area because its frame is flipped about the middle of its tile columns.
+        /// position plus facing, so those get a proper frame again: the same place, facing mirrored. A grid's frame is
+        /// flipped about the middle of its tile columns; each tile is then put back on the floor it covers and takes
+        /// the coordinate of that place, so a grid whose rows differ in length still covers exactly the mirrored floor.
         /// </summary>
         private static void Unmirror(PropertyDefinition d, Property p)
         {
@@ -383,10 +385,46 @@ namespace MapExpansions.World
                     min = Mathf.Min(min, x);
                     max = Mathf.Max(max, x);
                 }
+                // Where each tile lies on the floor before the flip; the flip alone would move a tile onto the place of
+                // its mirror tile, which for rows of different length is not floor of this grid.
+                var floor = new Vector3[tiles.Length];
+                for (int i = 0; i < tiles.Length; i++) floor[i] = tiles[i].transform.position;
+
                 var t = grid.transform;
                 var s = t.localScale;
                 t.localPosition += t.localRotation * new Vector3(s.x * (min + max), 0f, 0f);
                 t.localScale = new Vector3(-s.x, s.y, s.z);
+
+                // Every tile goes back onto its floor and takes the coordinate the flipped frame gives that place.
+                // The game looks a tile up by coordinate (pairs read when the grid wakes) and finds it by place.
+                var coordOf = new Dictionary<IntPtr, (int, int)>();
+                int recoordinated = 0;
+                for (int i = 0; i < tiles.Length; i++)
+                {
+                    var tile = tiles[i];
+                    tile.transform.position = floor[i];
+                    var local = t.InverseTransformPoint(floor[i]);
+                    int x = Mathf.RoundToInt(local.x / GridTileSize), y = Mathf.RoundToInt(local.z / GridTileSize);
+                    if (x != tile.x || y != tile.y) recoordinated++;
+                    tile.x = x;
+                    tile.y = y;
+                    coordOf[tile.Pointer] = (x, y);
+                }
+                int paired = 0, unpaired = 0;
+                var pairs = grid.CoordinateTilePairs;
+                if (pairs != null)
+                    for (int i = 0; i < pairs.Count; i++)
+                    {
+                        var pair = pairs[i];
+                        if (pair?.tile == null || !coordOf.TryGetValue(pair.tile.Pointer, out var c)) { unpaired++; continue; }
+                        // A pair is a struct: the list gets the changed copy back.
+                        pair.coord = new Il2CppScheduleOne.Tiles.Coordinate(c.Item1, c.Item2);
+                        pairs[i] = pair;
+                        paired++;
+                    }
+                if (unpaired > 0)
+                    Core.Log.Warning($"properties: '{d.Code}' grid '{grid.name}': {unpaired} coordinate pairs name no tile of the grid; they keep their coordinate");
+                Core.Log.Msg($"properties: '{d.Code}' grid '{grid.name}' unmirrored: {tiles.Length} tiles back on their floor, {recoordinated} with a new coordinate, {paired} pairs updated");
                 grids++;
             }
 
@@ -448,6 +486,9 @@ namespace MapExpansions.World
         }
 
         private static bool Mirrored(Transform t) => t.localToWorldMatrix.determinant < 0f;
+
+        // The edge of a grid tile in metres, as the game reads coordinates (Grid.GetMatchedCoordinate).
+        private const float GridTileSize = .5f;
 
         private static int Depth(Transform t)
         {
