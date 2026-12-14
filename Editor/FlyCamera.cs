@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using Il2CppScheduleOne.PlayerScripts;
 using UnityEngine;
 
@@ -78,7 +79,7 @@ namespace MapExpansions.Editor
                 cam.farClipPlane = Mathf.Max(_wasFar, TopHeight + 400f);
                 Top = true;
                 Core.Log.Msg($"top view ({why}): on over {focus}, {_topSize * 2f:0} m high, far clip {cam.farClipPlane:0}");
-                Panel.Note("Draufsicht.");
+                Panel.Note(L10n.T("Top view."));
             }
             else
             {
@@ -88,7 +89,7 @@ namespace MapExpansions.Editor
                 Top = false;
                 Place(_beforePos, _beforeYaw, _beforePitch);
                 Core.Log.Msg($"top view ({why}): off, camera back at {_beforePos}");
-                Panel.Note("Perspektive.");
+                Panel.Note(L10n.T("Perspective."));
             }
         }
 

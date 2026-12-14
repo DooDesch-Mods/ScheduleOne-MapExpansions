@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -70,13 +71,13 @@ namespace MapExpansions.Editor
             {
                 _grid = v;
                 _gridOn = true;
-                Panel.Note($"Raster {Panel.Num(v, v < 1f ? 2 : 0)} m.");
+                Panel.Note(L10n.T("Grid {0} m.", Panel.Num(v, v < 1f ? 2 : 0)));
             }
             else
             {
                 _turn = v;
                 _turnOn = true;
-                Panel.Note($"Drehschritt {Panel.Num(v, 0)}°.");
+                Panel.Note(L10n.T("Rotation step {0}°.", Panel.Num(v, 0)));
             }
             Core.Log.Msg($"snap ({why}): grid {_grid} m ({_gridOn}), turn {_turn}° ({_turnOn})");
             Write(why);

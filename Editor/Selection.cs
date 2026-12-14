@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using MapExpansions.World;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -119,7 +120,7 @@ namespace MapExpansions.Editor
                 if (!Keys.Contains(k)) Keys.Add(k);
             Refresh();
             Core.Log.Msg($"select ({why}): frame {screen.xMin:0},{screen.yMin:0} to {screen.xMax:0},{screen.yMax:0} holds {found.Count} copies; {Keys.Count} selected");
-            Panel.Note($"{Keys.Count} ausgewählt");
+            Panel.Note(L10n.T("{0} selected", Keys.Count));
         }
 
         /// <summary>Selects a copy; with <paramref name="add"/> a selected copy goes out and another one comes in.</summary>
@@ -137,14 +138,14 @@ namespace MapExpansions.Editor
             {
                 Refresh();
                 Core.Log.Msg($"select ({why}): {key} taken out; {Keys.Count} selected");
-                Panel.Note($"Abgewählt: {p.Built.Def.Id}");
+                Panel.Note(L10n.T("Deselected: {0}", p.Built.Def.Id));
                 return;
             }
             if (!add) Keys.Clear();
             Keys.Add(key);
             Refresh();
             Core.Log.Msg($"select ({why}): {key} at {p.Built.Handle.position}, bounds {Copies.Bounds(p).size}; {Keys.Count} selected");
-            Panel.Note(Keys.Count == 1 ? $"Ausgewählt: {p.Built.Def.Id}" : $"{Keys.Count} ausgewählt");
+            Panel.Note(Keys.Count == 1 ? L10n.T("Selected: {0}", p.Built.Def.Id) : L10n.T("{0} selected", Keys.Count));
         }
 
         /// <summary>Replaces the selection by keys, for a step that made or brought back copies.</summary>

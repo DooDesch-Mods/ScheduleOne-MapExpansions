@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using MapExpansions.World;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -94,7 +95,7 @@ namespace MapExpansions.Editor
             if (_drag >= 0) Cancel("the mode changed");
             Mode = mode;
             Core.Log.Msg($"gizmo ({why}): mode {mode}");
-            Panel.Note(mode switch { GizmoMode.Move => "Verschieben", GizmoMode.Rotate => "Drehen", _ => "Skalieren" });
+            Panel.Note(mode switch { GizmoMode.Move => L10n.T("Move"), GizmoMode.Rotate => L10n.T("Rotate"), _ => L10n.T("Scale") });
         }
 
         /// <summary>A colour material drawn over everything, for handles and outlines; alpha below one blends.</summary>
@@ -627,18 +628,18 @@ namespace MapExpansions.Editor
                 Core.Log.Warning("gizmo: the dragged copies are gone; nothing is written");
                 return;
             }
-            string who = sel.Count == 1 ? sel[0].Built.Def.Id : $"{sel.Count} Kopien";
+            string who = sel.Count == 1 ? sel[0].Built.Def.Id : L10n.T("{0} copies", sel.Count);
             switch (mode)
             {
                 case GizmoMode.Rotate:
                     float angle = turn.eulerAngles.y;
                     if (angle > 180f) angle -= 360f;
                     if (Mathf.Abs(angle) < 0.01f) { Core.Log.Msg("gizmo: the selection did not turn"); return; }
-                    Edits.Transform(sel, _dragPivot, turn, 1f, Vector3.zero, $"{who} um {angle:0.#}° gedreht", "drag");
+                    Edits.Transform(sel, _dragPivot, turn, 1f, Vector3.zero, L10n.T("{0} rotated by {1}°", who, angle.ToString("0.#")), "drag");
                     break;
                 case GizmoMode.Scale:
                     if (Mathf.Abs(scale - 1f) < 1e-4f) { Core.Log.Msg("gizmo: the selection kept its size"); return; }
-                    Edits.Transform(sel, _dragPivot, Quaternion.identity, scale, Vector3.zero, $"{who} auf {scale:0.00} skaliert", "drag");
+                    Edits.Transform(sel, _dragPivot, Quaternion.identity, scale, Vector3.zero, L10n.T("{0} scaled to {1}", who, scale.ToString("0.00")), "drag");
                     break;
                 default:
                     Edits.MoveBy(sel, move, "drag");
@@ -662,7 +663,7 @@ namespace MapExpansions.Editor
                 Core.Log.Msg($"gizmo: {r} stayed where it was");
                 return;
             }
-            string what = $"{Points.Label(r)}: {Points.SubLabel(r.Kind, r.Sub)} {(turned ? $"um {angle:0.#}° gedreht" : "verschoben")}";
+            string what = turned ? L10n.T("{0}: {1} rotated by {2}°", Points.Label(r), Points.SubLabel(r.Kind, r.Sub), angle.ToString("0.#")) : L10n.T("{0}: {1} moved", Points.Label(r), Points.SubLabel(r.Kind, r.Sub));
             if (!Points.MoveTo(r, _dragPivot + move, _pointYaw + angle, what, "drag"))
                 Core.Log.Warning($"gizmo: the drag of {r} was not written; the point stays where it was");
         }

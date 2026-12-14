@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using Il2CppScheduleOne;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.PlayerScripts;
@@ -398,7 +399,7 @@ namespace MapExpansions.Editor
             if (Selection.Count == 0)
             {
                 Core.Log.Msg($"frame ({why}): nothing is selected");
-                Panel.Note("Nichts ausgewählt.");
+                Panel.Note(L10n.T("Nothing selected."));
                 return;
             }
             FlyCamera.Frame(Selection.CurrentBounds, why);

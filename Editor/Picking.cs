@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using UnityEngine;
 
 namespace MapExpansions.Editor
@@ -31,10 +32,10 @@ namespace MapExpansions.Editor
         /// <summary>The hint over the view: what to click.</summary>
         internal static string Hint => _tool switch
         {
-            PickTool.Remove => "Entfernen: Objekt anklicken",
-            PickTool.Block => "Blocker: Fläche einer Kopie anklicken",
-            PickTool.Panel => "Panel: Fläche einer Kopie anklicken",
-            PickTool.Opening => "Öffnung: Wand des ausgehöhlten Objekts anklicken",
+            PickTool.Remove => L10n.T("Remove: click an object"),
+            PickTool.Block => L10n.T("Blocker: click a surface of a copy"),
+            PickTool.Panel => L10n.T("Panel: click a surface of a copy"),
+            PickTool.Opening => L10n.T("Opening: click a wall of the hollowed object"),
             _ => null,
         };
 

@@ -1,3 +1,4 @@
+using DooDesch.Localization;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using MapExpansions.Lifecycle;
@@ -140,7 +141,7 @@ namespace MapExpansions.Editor
                 .OnCall("editor.rule.effect", e =>
                 {
                     if (Enum.TryParse(e, true, out MapExpansions.ObjectEffect effect))
-                        AreaEdits.ChangeRule(Areas.Current, r => r.Effect = effect, $"Wirkung {effect}", "inspector");
+                        AreaEdits.ChangeRule(Areas.Current, r => r.Effect = effect, L10n.T("Effect {0}", effect), "inspector");
                     else Core.Log.Warning($"panel: '{e}' is no rule effect");
                     return State();
                 })
@@ -148,19 +149,19 @@ namespace MapExpansions.Editor
                 {
                     var t = (text ?? "").Trim();
                     if (t.Length == 0) Core.Log.Warning("panel: an empty name matches every object; the name stays");
-                    else AreaEdits.ChangeRule(Areas.Current, r => r.Name = t, $"Name {t}", "inspector");
+                    else AreaEdits.ChangeRule(Areas.Current, r => r.Name = t, L10n.T("Name {0}", t), "inspector");
                     return State();
                 })
                 .OnCall("editor.rule.parent", text =>
                 {
                     var t = (text ?? "").Trim();
-                    AreaEdits.ChangeRule(Areas.Current, r => r.Parent = t.Length == 0 ? null : t, t.Length == 0 ? "ohne Eltern" : $"Eltern {t}", "inspector");
+                    AreaEdits.ChangeRule(Areas.Current, r => r.Parent = t.Length == 0 ? null : t, t.Length == 0 ? L10n.T("no parent") : L10n.T("Parent {0}", t), "inspector");
                     return State();
                 })
                 .OnCall("editor.box.material", name =>
                 {
                     if (ObjectRules.LoadedMaterial(name ?? "") == null) Core.Log.Warning($"panel: no loaded material '{name}'; the panel keeps its material");
-                    else AreaEdits.ChangeBox(Areas.Current, x => x.Material = name, $"Material {name}", "inspector");
+                    else AreaEdits.ChangeBox(Areas.Current, x => x.Material = name, L10n.T("Material {0}", name), "inspector");
                     return State();
                 })
                 .OnCall("editor.catalog.tab", t =>
@@ -379,10 +380,11 @@ namespace MapExpansions.Editor
             if (!_readout.gameObject.activeSelf) _readout.gameObject.SetActive(true);
         }
 
-        /// <summary>A value for the cursor readout: invariant digits with a decimal comma, a sign when asked.</summary>
+        /// <summary>A value for the cursor readout, with the decimal mark of the player's language and a sign when asked.</summary>
         internal static string Num(float v, int digits, bool sign = false)
         {
-            var text = Math.Round(v, digits).ToString("F" + digits, CultureInfo.InvariantCulture).Replace('.', ',');
+            var text = Math.Round(v, digits).ToString("F" + digits, CultureInfo.InvariantCulture);
+            if (L10n.Language is "de" or "fr" or "es" or "it" or "pt") text = text.Replace('.', ',');
             return sign && v >= 0f ? "+" + text : text;
         }
 
@@ -455,7 +457,8 @@ namespace MapExpansions.Editor
                     ["id"] = d.Id,
                     ["owner"] = sel.LayerOwner,
                     ["expansion"] = sel.Expansion.Id,
-                    ["template"] = !string.IsNullOrEmpty(d.Model) ? "Modell " + d.Model : !string.IsNullOrEmpty(d.Prefab) ? "Prefab " + d.Prefab : d.Template,
+                    ["kind"] = !string.IsNullOrEmpty(d.Model) ? "model" : !string.IsNullOrEmpty(d.Prefab) ? "prefab" : "copy",
+                    ["template"] = !string.IsNullOrEmpty(d.Model) ? d.Model : !string.IsNullOrEmpty(d.Prefab) ? d.Prefab : d.Template,
                     ["onto"] = d.Onto,
                     ["position"] = Vec(sel.Built.Handle.position),
                     ["yaw"] = Math.Round(sel.Built.Handle.eulerAngles.y, 1),
@@ -556,7 +559,7 @@ namespace MapExpansions.Editor
                 {
                     ["key"] = $"{b.Id}/{kind}/{id}/0",
                     ["kind"] = kind,
-                    ["label"] = Points.KindLabels[kind],
+                    ["label"] = Points.KindLabel(kind),
                     ["id"] = id,
                     ["layer"] = state.Points.Contains((kind, id)),
                 });
