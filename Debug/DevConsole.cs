@@ -43,6 +43,8 @@ namespace MapExpansions.Debug
     /// mxtangents x1 y1 z1 x2 y2 z2    our own meshes in a world box without tangents (normal maps draw frayed on them)
     /// mxgrid code [check]             a property's grids with their tiles' extent; check probes every outer edge
     /// mxgrid code at x y z            which tile of each grid lies under a world point
+    /// mxgrid code tiles               per grid: tiles their coordinate does not find, tiles with a wall or fixture in them
+    /// mxsave code [use]               the property's save points; use presses the first one
     /// mxbox x0 y0 z0 x1 y1 z1 [filter] renderers and colliders whose bounds meet a world box, with their paths
     /// mxwall x0 y0 z0 x1 y1 z1 [loose] | off  a Default-layer box no property owns (loose: with a free Rigidbody)
     /// mxline ax az bx bz [step] [y]   every surface a ray down from height y (80) meets, sampled along a line
@@ -192,6 +194,8 @@ namespace MapExpansions.Debug
                     case "mxcoplanar" when parts.Length > 6: Coplanar(V(parts, 1), V(parts, 4), parts.Length > 7 ? parts[7] : ""); break;
                     case "mxtangents" when parts.Length > 6: Tangents(V(parts, 1), V(parts, 4)); break;
                     case "mxgrid" when parts.Length > 4 && parts[2] == "at": GridAt(parts[1], V(parts, 3)); break;
+                    case "mxgrid" when parts.Length > 2 && parts[2] == "tiles": GridTiles(parts[1]); break;
+                    case "mxsave" when parts.Length > 1: SavePoints(parts[1], parts.Length > 2 && parts[2] == "use"); break;
                     case "mxgrid" when parts.Length > 1: GridEdges(parts[1], parts.Length > 2 && parts[2] == "check"); break;
                     case "mxcover" when parts.Length > 2 && parts[1] == "log":
                         World.WeatherCover.LogEveryChange = parts[2] == "on";
@@ -943,6 +947,63 @@ namespace MapExpansions.Debug
                 if (x != null && string.Equals(x.PropertyCode, code, StringComparison.OrdinalIgnoreCase)) return x;
             Core.Log.Warning($"[dev] mxgrid: no property has the code '{code}'");
             return null;
+        }
+
+        /// <summary>The property's save points with place and state; with use, the first one is pressed as by the player.</summary>
+        private static void SavePoints(string code, bool use)
+        {
+            var p = PropertyByCode(code);
+            if (p == null) return;
+            var points = p.GetComponentsInChildren<Il2CppScheduleOne.Persistence.SavePoint>(true);
+            Core.Log.Msg($"[dev] mxsave '{p.PropertyCode}': {points.Length} save point(s)");
+            foreach (var sp in points)
+                Core.Log.Msg($"[dev] mxsave '{p.PropertyCode}': '{sp.name}' at {sp.transform.position.ToString("0.00")}, active={sp.gameObject.activeInHierarchy}, interactable={(sp.IntObj != null)}");
+            if (!use) return;
+            if (points.Length == 0 || points[0].IntObj == null) { Core.Log.Warning($"[dev] mxsave '{p.PropertyCode}': nothing to press"); return; }
+            points[0].Interacted();
+            Core.Log.Msg($"[dev] mxsave '{p.PropertyCode}': pressed '{points[0].name}'");
+        }
+
+        /// <summary>
+        /// Each grid's tiles as building sees them: whether the coordinate of a tile's place leads back to that tile, and
+        /// how many tiles have a wall or fixture standing in them (something solid 0.4 to 1.2 m above the tile that is
+        /// not a placed item). A copy of a property should show the same counts as its original. One line per grid,
+        /// up to 8 failing tiles listed.
+        /// </summary>
+        private static void GridTiles(string code)
+        {
+            var p = PropertyByCode(code);
+            if (p == null) return;
+            for (int gi = 0; gi < p.Grids.Count; gi++)
+            {
+                var g = p.Grids[gi];
+                int lost = 0, blocked = 0;
+                var listed = new List<string>();
+                foreach (var tile in g.Tiles)
+                {
+                    if (tile == null) continue;
+                    var pos = tile.transform.position;
+                    var local = g.transform.InverseTransformPoint(pos);
+                    var coord = new Il2CppScheduleOne.Tiles.Coordinate(Mathf.RoundToInt(local.x / GridTile), Mathf.RoundToInt(local.z / GridTile));
+                    var found = g.GetTile(coord);
+                    if (found == null || found.Pointer != tile.Pointer)
+                    {
+                        lost++;
+                        if (listed.Count < 8) listed.Add($"lost {tile.x},{tile.y} at {pos.ToString("0.0")}");
+                    }
+                    var up = g.transform.up;
+                    foreach (var c in Physics.OverlapCapsule(pos + up * .4f, pos + up * 1.2f, .1f, ~0, QueryTriggerInteraction.Ignore))
+                        if (c != null && c.GetComponentInParent<Il2CppScheduleOne.EntityFramework.GridItem>() == null)
+                        {
+                            blocked++;
+                            if (listed.Count < 8) listed.Add($"blocked {tile.x},{tile.y} by '{c.name}'");
+                            break;
+                        }
+                }
+                Core.Log.Msg($"[dev] mxgrid tiles '{p.PropertyCode}' grid {gi} '{g.name}': {g.Tiles.Count} tiles, {lost} not found by their coordinate, " +
+                             $"{blocked} with a wall or fixture in them, mirrored={g.transform.localToWorldMatrix.determinant < 0f}" +
+                             (listed.Count > 0 ? " (" + string.Join("; ", listed) + ")" : ""));
+            }
         }
 
         /// <summary>Which tile of each of the property's grids lies under a world point, and whether it exists.</summary>
