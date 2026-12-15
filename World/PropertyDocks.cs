@@ -67,7 +67,7 @@ namespace MapExpansions.World
             if (def == null) { yield return "dock definition is null"; yield break; }
             if (string.IsNullOrWhiteSpace(def.Id) || string.IsNullOrWhiteSpace(def.TemplatePropertyCode)) yield return "dock needs an id and template property code";
             if (def.Index < 0 || def.TemplateDockIndex < 0) yield return "dock indices must be nonnegative";
-            foreach (var point in new LocalPoint?[] { def.At, def.Entry, def.Exit, def.HiddenVehicleAccess })
+            foreach (var point in new LocalPoint?[] { def.At, def.Entry, def.Exit, def.HiddenVehicleAccess }.Concat((def.ExtraWorkerAccess ?? new List<LocalPoint>()).Select(p => (LocalPoint?)p)))
                 if (point.HasValue && (!float.IsFinite(point.Value.Position.x) || !float.IsFinite(point.Value.Position.y) ||
                     !float.IsFinite(point.Value.Position.z) || !float.IsFinite(point.Value.Yaw))) yield return "dock placement contains a non-finite coordinate";
         }
@@ -164,6 +164,7 @@ namespace MapExpansions.World
                 OverridePoint(parking.EntryPoint, def.Entry);
                 OverridePoint(parking.ExitPoint, def.Exit);
                 OverridePoint(parking.HiddenVehicleAccessPoint, def.HiddenVehicleAccess);
+                AddWorkerAccess(dock, copy.transform, def, $"{expansion}/{extension}/{def.Id}");
                 FitMarkingsToGround(copy, $"{expansion}/{extension}/{def.Id}");
                 var docks = property.LoadingDocks?.ToList() ?? new List<LoadingDock>();
                 docks.Add(dock);
@@ -270,6 +271,27 @@ namespace MapExpansions.World
             if (point == null || point.Pointer != root.Pointer && !point.IsChildOf(root))
                 throw new InvalidOperationException($"loading dock {role} must be inside its copied hierarchy");
         }
+        /// <summary>
+        /// Appends the definition's extra worker access points to the dock. The template's points keep their slots, so the
+        /// game's move of slot 0 behind a parked vehicle still works; the extra ones stay where they are put.
+        /// </summary>
+        private static void AddWorkerAccess(LoadingDock dock, Transform root, PropertyDockDefinition def, string label)
+        {
+            var extra = def.ExtraWorkerAccess;
+            if (extra == null || extra.Count == 0) return;
+            var points = dock.accessPoints.ToList();
+            for (int i = 0; i < extra.Count; i++)
+            {
+                var point = new GameObject("MapExpansions.WorkerAccess." + i).transform;
+                point.SetParent(root, false);
+                point.SetPositionAndRotation(extra[i].Position, Quaternion.Euler(0, extra[i].Yaw, 0));
+                points.Add(point);
+            }
+            dock.accessPoints = new Il2CppReferenceArray<Transform>(points.ToArray());
+            Core.Log.Msg($"property dock: '{label}' has {points.Count} worker access point(s), {extra.Count} placed by the expansion at "
+                + string.Join(" ", extra.Select(p => $"({p.Position.x:F2}, {p.Position.y:F2}, {p.Position.z:F2})")));
+        }
+
         private static void OverridePoint(Transform target, LocalPoint? point)
         {
             if (!point.HasValue) return;
