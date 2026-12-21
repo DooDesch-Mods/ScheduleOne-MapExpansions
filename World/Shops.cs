@@ -461,6 +461,10 @@ namespace MapExpansions.World
             if (shop.CameraPosition != null) parts.Add(shop.CameraPosition);
             if (shop.RigContainer != null) parts.Add(shop.RigContainer.parent != null && shop.RigContainer.parent != shop.transform ? shop.RigContainer.parent : shop.RigContainer);
             if (parts.Count < 2) Core.Log.Warning($"shops: '{expansion}' barbershop '{id}': camera or chair of the screen is missing; {parts.Count} part moves");
+            // The preview figure belongs to the main world, whose renderers are switched off while the camera is on an
+            // expansion's side; without this only the hair, which is built after the switch, shows in the mirror.
+            if (shop.AvatarRig != null) World.SeparateViews.DrawAlways(shop.AvatarRig.transform);
+            else Core.Log.Warning($"shops: '{expansion}' barbershop '{id}': the screen has no preview rig; the mirror may show no head");
             foreach (var t in parts)
             {
                 Staged.Add((t, t.position, t.rotation));

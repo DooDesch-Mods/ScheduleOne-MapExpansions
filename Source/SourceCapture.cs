@@ -102,6 +102,9 @@ namespace MapExpansions.Source
             "UnityEngine.ReflectionProbe",
             "UnityEngine.Rendering.Universal.UniversalAdditionalLightData",
             "ScheduleOne.Misc.Spin",
+            // The footstep sound under the player: the terrain and props of a source scene carry their surface here, and
+            // an untagged surface plays the generic step.
+            "ScheduleOne.Materials.MaterialTag",
         };
 
         /// <summary>
