@@ -8,6 +8,40 @@ namespace MapExpansions.World
     /// <summary>Puts a copy of the captured source into the main scene at the expansion's offset and rotation.</summary>
     internal static class Placement
     {
+        /// <summary>
+        /// A source scene can leave a material slot empty, such as the far level of detail of the prologue's houses, whose
+        /// underside draws in the error colour from below. An empty slot takes the renderer's first material instead.
+        /// </summary>
+        private static bool FillMissingMaterials(MeshRenderer mr, ref int unfillable)
+        {
+            try
+            {
+                var mats = mr.sharedMaterials;
+                Material fallback = null;
+                int empty = 0;
+                foreach (var m in mats)
+                {
+                    if (m == null) empty++;
+                    else fallback ??= m;
+                }
+                if (empty == 0) return false;
+                if (fallback == null)
+                {
+                    unfillable++;
+                    return false;
+                }
+                for (int i = 0; i < mats.Length; i++)
+                    if (mats[i] == null) mats[i] = fallback;
+                mr.sharedMaterials = mats;
+                return true;
+            }
+            catch (Exception e)
+            {
+                Core.Log.Error($"place: filling the empty material slots of '{mr.name}' failed: {e.GetType().Name}: {e.Message}");
+                return false;
+            }
+        }
+
         public static bool Place(BuiltExpansion b, Scene main)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -36,7 +70,7 @@ namespace MapExpansions.World
 
             // Statically batched meshes hold their vertices in source-scene world space. Pointing the batch at the
             // placed root moves them with it.
-            int batched = 0, rerooted = 0, failed = 0, lightmapped = 0;
+            int batched = 0, rerooted = 0, failed = 0, lightmapped = 0, filled = 0, unfillable = 0;
             string firstError = null;
             foreach (var mr in copy.GetComponentsInChildren<MeshRenderer>(true))
             {
@@ -46,6 +80,7 @@ namespace MapExpansions.World
                     mr.lightmapIndex = -1;
                     lightmapped++;
                 }
+                if (FillMissingMaterials(mr, ref unfillable)) filled++;
                 if (!mr.isPartOfStaticBatch) continue;
                 batched++;
                 try
@@ -72,7 +107,8 @@ namespace MapExpansions.World
             }
 
             string line = $"place: '{b.Id}' at {b.Frame} in {sw.ElapsedMilliseconds} ms (copy {cloneMs} ms): {batched} batched renderers, " +
-                          $"{rerooted} follow the root, {failed} failed; {lightmapped} lightmap indices cleared; {turned}/{terrains} terrains turned";
+                          $"{rerooted} follow the root, {failed} failed; {lightmapped} lightmap indices cleared; {filled} renderers had empty material slots filled ({unfillable} hold no material at all and stay); " +
+                          $"{turned}/{terrains} terrains turned";
             bool ok = failed == 0 && turned == terrains;
             if (ok) Core.Log.Msg(line);
             else Core.Log.Error(line + (firstError != null ? $"; first error: {firstError}" : ""));

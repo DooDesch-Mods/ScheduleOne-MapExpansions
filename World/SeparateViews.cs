@@ -142,6 +142,28 @@ namespace MapExpansions.World
             _known = false;
         }
 
+        /// <summary>
+        /// Draws everything below <paramref name="root"/> on both sides from now on. For a main-world object that an
+        /// expansion's screen shows while the camera is on the expansion's side, such as the barbershop's preview rig.
+        /// </summary>
+        public static int DrawAlways(Transform root)
+        {
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            var own = new HashSet<IntPtr>();
+            foreach (var r in renderers)
+                if (r != null) own.Add(r.Pointer);
+            int taken = 0;
+            foreach (var z in Zones)
+            {
+                taken += z.Main.Renderers.RemoveAll(r => r != null && own.Contains(r.Pointer));
+                taken += z.Own.Renderers.RemoveAll(r => r != null && own.Contains(r.Pointer));
+            }
+            foreach (var r in renderers)
+                if (r != null) r.forceRenderingOff = false;
+            Core.Log.Msg($"views: {renderers.Length} renderers below '{root.name}' are drawn on both sides now ({taken} left the switched groups)");
+            return renderers.Length;
+        }
+
         private static bool IsShared(Transform t, List<string> names)
         {
             for (var p = t; p != null; p = p.parent)
