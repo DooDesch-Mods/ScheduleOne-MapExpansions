@@ -19,7 +19,7 @@ MapExpansions has a public API. If you are building a mod that needs what it pro
   ```
 
 - Declare the load dependency: `[assembly: MelonAdditionalDependencies("MapExpansions")]`.
-- Thunderstore: add `DooDesch-MapExpansions-1.8.8` to the `dependencies` of your `manifest.json`.
+- Thunderstore: add `DooDesch-MapExpansions-1.9.0` to the `dependencies` of your `manifest.json`.
 
 ## Where the API is
 
