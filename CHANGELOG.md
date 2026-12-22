@@ -4,6 +4,20 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.0] - 2026-12-22
+
+### Added
+- Employees can pick up from more than one spot at an expansion dock. The next Based update uses it for the Sewer Office loading hatch.
+
+### Fixed
+- Mirrored houses, like the Nelson house in Serena Flats, take furniture on every free tile. Many spots showed red before.
+- Copied houses have their save point again.
+- Serena Flats: the barbershop mirror shows your head again.
+- Serena Flats: steps on sand and rock use the sound of that ground, and no house shows magenta parts from below.
+
+### For mod authors
+- New `PropertyDockDefinition.ExtraWorkerAccess`: more points where employees reach a dock, for example away from the van.
+
 ## [1.8.8] - 2026-12-14
 
 ### Fixed
