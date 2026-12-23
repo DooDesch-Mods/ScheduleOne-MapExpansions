@@ -3,6 +3,7 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Map;
 using Il2CppScheduleOne.UI.Phone.ContactsApp;
+using Il2CppTMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
@@ -65,7 +66,12 @@ namespace MapExpansions.Regions
                 rect.anchoredPosition = last.Button.GetComponent<RectTransform>().anchoredPosition + step;
                 int labels = 0;
                 foreach (var t in button.GetComponentsInChildren<Text>(true)) { t.text = e.Definition.Name; labels++; }
-                foreach (var t in button.GetComponentsInChildren<Il2CppTMPro.TMP_Text>(true)) { t.text = e.Definition.Name; labels++; }
+                foreach (var t in button.GetComponentsInChildren<TMP_Text>(true))
+                {
+                    DropTranslation(t.gameObject);
+                    t.text = e.Definition.Name;
+                    labels++;
+                }
                 if (labels == 0) Core.Log.Warning($"contacts: the tab of region {(int)e.Region} has no label to name it '{e.Definition.Name}'");
 
                 var ui = new ContactsApp.RegionUI
@@ -96,20 +102,20 @@ namespace MapExpansions.Regions
             float names = 0f;
             foreach (var ui in tabs)
             {
-                var label = ui.Button.GetComponentInChildren<Text>(true);
-                if (label == null)
+                if (!Measure(ui.Button, out var name, out float width))
                 {
                     Core.Log.Warning($"contacts: the tab of region {(int)ui.Region} has no label; the tabs keep their widths");
                     return;
                 }
-                float width = label.preferredWidth;
                 names += width;
-                measured.Add($"{label.text} {width:0}");
+                measured.Add($"{name} {width:0}");
 
                 var element = ui.Button.GetComponent<LayoutElement>() ?? ui.Button.gameObject.AddComponent<LayoutElement>();
                 element.minWidth = 0f;
-                element.preferredWidth = width;
                 element.flexibleWidth = 1f;
+                // On 0.4.8 a tab lays out its lock and its name itself and asks for the width of both.
+                if (ui.Button.GetComponent<HorizontalLayoutGroup>() != null) continue;
+                element.preferredWidth = width;
 
                 var locked = ui.Button.transform.Find("Locked");
                 var icon = locked != null ? locked.GetComponent<RectTransform>() : null;
@@ -149,13 +155,36 @@ namespace MapExpansions.Regions
             foreach (var ui in app.RegionUIs)
             {
                 if (ui.Region != region) continue;
-                var label = ui.Button.GetComponentInChildren<Text>(true);
-                if (label == null) return;
-                float width = Mathf.Max(_underlineWidth, label.preferredWidth + 2f * Overhang);
+                if (!Measure(ui.Button, out var name, out float nameWidth))
+                {
+                    Core.Log.Warning($"contacts: the tab of region {(int)region} has no label; the line under it keeps its width");
+                    return;
+                }
+                float width = Mathf.Max(_underlineWidth, nameWidth + 2f * Overhang);
                 line.sizeDelta = new Vector2(width, line.sizeDelta.y);
-                Core.Log.Msg($"contacts: line under '{label.text}' is {width:0} wide, vanilla's is {_underlineWidth:0}");
+                Core.Log.Msg($"contacts: line under '{name}' is {width:0} wide, vanilla's is {_underlineWidth:0}");
                 return;
             }
+        }
+
+        /// <summary>The name on a tab and its width on one line: legacy text on 0.4.7, TextMeshPro on 0.4.8.</summary>
+        private static bool Measure(Button tab, out string name, out float width)
+        {
+            var legacy = tab.GetComponentInChildren<Text>(true);
+            var tmp = legacy == null ? tab.GetComponentInChildren<TMP_Text>(true) : null;
+            name = legacy != null ? legacy.text : tmp != null ? tmp.text : null;
+            width = legacy != null ? legacy.preferredWidth : tmp != null ? tmp.GetPreferredValues(tmp.text ?? "").x : 0f;
+            return legacy != null || tmp != null;
+        }
+
+        /// <summary>
+        /// Takes the game's translation component off a copied label. On 0.4.8 it writes the original's words back when
+        /// the label is switched on or the language changes.
+        /// </summary>
+        private static void DropTranslation(GameObject label)
+        {
+            foreach (var part in label.GetComponents<MonoBehaviour>())
+                if (part != null && part.GetIl2CppType().Name.Contains("Localize")) Object.DestroyImmediate(part);
         }
 
         /// <summary>Our own copy of vanilla's "Region Unavailable" page, saying what opens an expansion region.</summary>
@@ -173,15 +202,15 @@ namespace MapExpansions.Regions
             app.RegionLocked_Unavailable.gameObject.SetActive(false);
 
             var source = app.RegionLocked_Unavailable.gameObject;
-            if (_lockedPage == null || _lockedPage.transform.parent != source.transform.parent)
-            {
-                _lockedPage = Object.Instantiate(source, source.transform.parent);
-                _lockedPage.name = "Expansion Region Locked";
-            }
+            // A fresh copy each time: a hint replaces the page's own words, which a region without a hint shows.
+            if (_lockedPage != null) Object.Destroy(_lockedPage);
+            _lockedPage = Object.Instantiate(source, source.transform.parent);
+            _lockedPage.name = "Expansion Region Locked";
 
-            // The page's own text is the line below its title; the title is a child of that line. With a hint, the hint
-            // is the whole page and the vanilla title makes way for it.
+            // On 0.4.7 the page's own text is the line below its title, and the title is a child of that line. On 0.4.8
+            // one TextMeshPro line holds both. With a hint, the hint is the whole page.
             var line = _lockedPage.GetComponentInChildren<Text>(true);
+            var tmp = line == null ? _lockedPage.GetComponentInChildren<TMP_Text>(true) : null;
             string hint = null;
             try { hint = RegionRegistry.Get(region)?.Definition.LockedHint?.Invoke(); }
             catch (Exception e) { Core.Log.Error($"contacts: the locked hint of region {(int)region} failed: {e}"); }
@@ -191,6 +220,15 @@ namespace MapExpansions.Regions
                 line.text = hint ?? "";
                 for (int i = 0; i < line.transform.childCount; i++)
                     line.transform.GetChild(i).gameObject.SetActive(hint == null);
+            }
+            else if (tmp != null)
+            {
+                if (hint != null)
+                {
+                    DropTranslation(tmp.gameObject);
+                    tmp.richText = true;
+                    tmp.text = hint;
+                }
             }
             else Core.Log.Warning($"contacts: the locked page has no text line for the hint of region {(int)region}");
             _lockedPage.SetActive(true);
