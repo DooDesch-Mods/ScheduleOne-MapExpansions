@@ -4,6 +4,13 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.2] - 2026-12-23
+
+### Fixed
+
+- A machine or object just inside a doorway no longer stops a build or blocks saving.
+- Game 0.4.8 beta: added regions show their own name in the Contacts app.
+
 ## [1.9.1] - 2026-12-23
 
 ### Fixed
