@@ -669,6 +669,7 @@ namespace MapExpansions.World
                     }
                     copy.name = "MapExpansions.Label." + l.Text;
                     text.text = l.Text;
+                    if (l.Color.HasValue) text.color = l.Color.Value;
                     var w = b.Frame.ToWorldXZ(l.Position);
                     var rt = copy.GetComponent<RectTransform>();
                     rt.anchoredPosition = (w - new Vector2(oldOrigin.x, oldOrigin.z)) * scale;
