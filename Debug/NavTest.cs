@@ -20,6 +20,7 @@ namespace MapExpansions.Debug
     /// mxnav path ax ay az bx by bz         path status and length for the Humanoid agent
     /// mxnav walk id|nearest x y z          walk an NPC there with its schedule off, watching for warps
     /// mxnav watch x y z [r] | watch off    list the bake-layer colliders at a point in the frame of each state bake
+    /// mxnav carve x y z sx sy sz | carve off   cut a box out of the walking map, as a placed machine does
     /// </summary>
     internal static class NavTest
     {
@@ -28,6 +29,26 @@ namespace MapExpansions.Debug
         internal static float BakeWatchRadius = 0.6f;
         internal static NPC Watched;
         internal static int WatchedWarps;
+
+        private static GameObject _carve;
+
+        private static void Carve(Vector3 centre, Vector3 size)
+        {
+            CarveOff();
+            _carve = new GameObject("MapExpansions.DevCarve");
+            _carve.transform.position = centre;
+            var obstacle = _carve.AddComponent<NavMeshObstacle>();
+            obstacle.shape = NavMeshObstacleShape.Box;
+            obstacle.size = size;
+            obstacle.carving = true;
+            Core.Log.Msg($"[dev] mxnav carve on at {centre}, size {size}");
+        }
+
+        private static void CarveOff()
+        {
+            if (_carve != null) UnityEngine.Object.Destroy(_carve);
+            _carve = null;
+        }
 
         internal static void Handle(string[] parts)
         {
@@ -46,8 +67,13 @@ namespace MapExpansions.Debug
                     BakeWatchRadius = parts.Length > 5 ? F(parts[5]) : 0.6f;
                     Core.Log.Msg($"[dev] mxnav watch: every state bake lists its source colliders within {BakeWatchRadius} m of {BakeWatch}");
                     break;
+                case "carve" when parts.Length > 2 && parts[2] == "off":
+                    CarveOff();
+                    Core.Log.Msg("[dev] mxnav carve off");
+                    break;
+                case "carve" when parts.Length > 7: Carve(V(parts, 2), V(parts, 5)); break;
                 default:
-                    Core.Log.Warning("[dev] mxnav sample|path|walk|watch (see NavTest docs)");
+                    Core.Log.Warning("[dev] mxnav sample|path|walk|watch|carve (see NavTest docs)");
                     break;
             }
         }

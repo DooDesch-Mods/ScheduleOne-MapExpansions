@@ -469,12 +469,23 @@ namespace MapExpansions.Navigation
                             int laid = DoorwaySeams(probes[0], probes[1], agent, result);
                             Core.Log.Msg($"state nav: '{id}' doorway {probes[0]} -> {probes[1]} got {laid} of 3 seams for agent '{NpcNavigation.AgentName(agent)}' ({agent}); " +
                                          $"the bake's own path across it {(connected ? "exists" : "is missing")}");
+                            if (laid == 0)
+                            {
+                                Core.Log.Warning(NoSeam(id, probes, agent, parent));
+                                blocked++;
+                            }
                         }
                         else if (!connected)
                         {
                             if (!seamReach)
                                 throw new InvalidOperationException($"state '{id}' doorway probes are over 2.5 m apart; no safe seam");
-                            result.Links.Add(Source.NavLinks.AddOwned(probes[0], probes[1], 0.7f, new[] { agent }));
+                            if (HasSeamEnds(probes[0], probes[1], agent))
+                                result.Links.Add(Source.NavLinks.AddOwned(probes[0], probes[1], 0.7f, new[] { agent }));
+                            else
+                            {
+                                Core.Log.Warning(NoSeam(id, probes, agent, parent));
+                                blocked++;
+                            }
                         }
                         for (int i = 1; i < probes.Count; i++)
                         {
@@ -503,7 +514,7 @@ namespace MapExpansions.Navigation
         /// <summary>
         /// Lays the doorway seam between the two probes and one seam on each side of it, half a metre across. A side seam is
         /// left out where a wall stands on its line or one of its ends has no floor, so the outer ones only exist where the
-        /// doorway is wide enough.
+        /// doorway is wide enough. The middle one is left out where one of its ends has no walking map.
         /// </summary>
         private static int DoorwaySeams(Vector3 inner, Vector3 outer, int agent, StateBake result)
         {
@@ -521,11 +532,26 @@ namespace MapExpansions.Navigation
                     Physics.Linecast(a + Vector3.up * 0.4f, b + Vector3.up * 0.4f, Mask, QueryTriggerInteraction.Ignore) ||
                     Physics.Linecast(a + Vector3.up * 1.2f, b + Vector3.up * 1.2f, Mask, QueryTriggerInteraction.Ignore)))
                     continue;
+                if (offset == 0f && !HasSeamEnds(a, b, agent)) continue;
                 result.Links.Add(Source.NavLinks.AddOwned(a, b, 0.7f, new[] { agent }));
                 laid++;
             }
             return laid;
         }
+
+        /// <summary>
+        /// True when both ends lie on the agent's walking map within the reach a seam samples. A placed machine or another
+        /// mod's object cuts the map away where it stands, and a state must apply all the same: a failed one blocks saving.
+        /// </summary>
+        private static bool HasSeamEnds(Vector3 a, Vector3 b, int agent)
+        {
+            NavMeshQueryFilter Filter() => new NavMeshQueryFilter { agentTypeID = agent, areaMask = NavMesh.AllAreas };
+            return NavMesh.SamplePosition(a, out _, 0.6f, Filter()) && NavMesh.SamplePosition(b, out _, 0.6f, Filter());
+        }
+
+        private static string NoSeam(string id, IReadOnlyList<Vector3> probes, int agent, Transform parent) =>
+            $"state nav: '{id}' doorway {probes[0]} -> {probes[1]} has no seam for agent '{NpcNavigation.AgentName(agent)}' ({agent}), one end has no walking map; " +
+            $"the state applies and NPCs may not pass there. Obstacles: {Obstacles(probes[0], probes[1], parent)}";
 
         private static readonly float[] DoorwaySeamOffsets = { 0f, -0.5f, 0.5f };
 
