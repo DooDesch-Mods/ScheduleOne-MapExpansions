@@ -1,4 +1,5 @@
 using System.Collections;
+using DooDesch.Compat;
 using Il2CppFishNet;
 using Il2CppFishNet.Managing.Object;
 using Il2CppFishNet.Object;
@@ -264,7 +265,8 @@ namespace MapExpansions.World
             poi._UISetup_k__BackingField = false;
             poi._UI_k__BackingField = null;
             poi._IconContainer_k__BackingField = null;
-            poi.mainLabel = null;
+            // The label is a legacy Text on 0.4.7 and TextMeshPro on 0.4.8, so it is cleared by name.
+            GameCompat.Set(poi, null, "mainLabel");
             poi.button = null;
             poi.eventTrigger = null;
             poi.mainTextSet = false;
