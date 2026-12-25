@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.3] - 2026-12-25
+
+### Fixed
+
+- Game 0.4.8: copied properties are built again.
+
 ## [1.9.2] - 2026-12-23
 
 ### Fixed
