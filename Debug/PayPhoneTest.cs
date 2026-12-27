@@ -1,4 +1,6 @@
 #if DEBUG
+using DooDesch.Compat;
+using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppScheduleOne.Calling;
 using Il2CppScheduleOne.DevUtilities;
@@ -71,10 +73,35 @@ namespace MapExpansions.Debug
                 _test.CallerID = caller;
                 var stage = new PhoneCallData.Stage
                 {
-                    Text = "Pay phone test call.",
                     OnStartTriggers = new Il2CppReferenceArray<Il2CppScheduleOne.Quests.SystemTrigger>(0),
                     OnDoneTriggers = new Il2CppReferenceArray<Il2CppScheduleOne.Quests.SystemTrigger>(0),
                 };
+                // 0.4.8 uses Unity's localized string, not its obsolete plain-text field. The debug test
+                // only needs an actual call stage; reuse a loaded stage's localization reference (read-only).
+                bool textReady = !GameCompat.Is048 && GameCompat.Set(stage, "Pay phone test call.", "Text");
+                if (GameCompat.Is048)
+                {
+                    foreach (var asset in Resources.FindObjectsOfTypeAll(Il2CppType.Of<PhoneCallData>()))
+                    {
+                        var call = asset.TryCast<PhoneCallData>();
+                        if (call == null || call.Stages == null) continue;
+                        foreach (var original in call.Stages)
+                        {
+                            if (original == null || !GameCompat.TryGet<object>(original, out var localized, "LocalizedText") || localized == null) continue;
+                            textReady = GameCompat.Set(stage, localized, "LocalizedText");
+                            if (textReady) break;
+                        }
+                        if (textReady) break;
+                    }
+                }
+                if (!textReady)
+                {
+                    Core.Log.Warning("[dev] mxpayphone ring: no compatible test call stage text is available; no call queued");
+                    Object.Destroy(_test);
+                    Object.Destroy(caller);
+                    _test = null;
+                    return;
+                }
                 _test.Stages = new Il2CppReferenceArray<PhoneCallData.Stage>(new[] { stage });
                 _test.hideFlags |= HideFlags.DontUnloadUnusedAsset;
                 caller.hideFlags |= HideFlags.DontUnloadUnusedAsset;
@@ -105,7 +132,7 @@ namespace MapExpansions.Debug
                 return;
             }
             best.Hovered();
-            string message = best.IntObj != null ? best.IntObj.message : "no interactable";
+            string message = best.IntObj != null ? (GameCompat.Get<string>(best.IntObj, "_currentMessage", "message") ?? "no message") : "no interactable";
             best.Interacted();
             var ci = Singleton<CallInterface>.Instance;
             Core.Log.Msg($"[dev] mxpayphone answer: '{World.PayPhones.PathOf(best.transform)}' {bestD:0.0} m away, hover message '{message}'; " +

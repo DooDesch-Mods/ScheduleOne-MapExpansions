@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Globalization;
 using HarmonyLib;
+using DooDesch.Compat;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.FX;
 using Il2CppScheduleOne.Map;
@@ -672,7 +673,7 @@ namespace MapExpansions.Debug
                 if (s == null || Vector3.Distance(s.transform.position, c) > radius) continue;
                 n++;
                 Core.Log.Msg($"[dev] mxdoors knock '{PathOf(s.transform, 6)}' at {s.transform.position}: active {s.gameObject.activeInHierarchy}, usable {s.Usable}, " +
-                             $"knock {s.CanKnock}, building '{(s.Building != null ? s.Building.BuildingName : "none")}', interactable {(s.IntObj != null && s.IntObj.enabled)}");
+                             $"knock {s.CanKnock}, building '{(s.Building != null ? NameCompat.BuildingName(s.Building) : "none")}', interactable {(s.IntObj != null && s.IntObj.enabled)}");
             }
             foreach (var r in Object.FindObjectsOfType<Renderer>(false))
             {
@@ -1563,7 +1564,7 @@ namespace MapExpansions.Debug
                 Core.Log.Warning($"[dev] mxhover: no {(im == null ? "InteractionManager" : "PlayerCamera")}");
                 return;
             }
-            int mask = im.Interaction_SearchMask.value;
+            int mask = GameCompat.Get<LayerMask>(im, "InteractionMask", "_interactionMask", "Interaction_SearchMask").value;
             var layers = new List<string>();
             for (int l = 0; l < 32; l++)
                 if ((mask & (1 << l)) != 0) layers.Add(LayerMask.LayerToName(l));
