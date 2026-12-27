@@ -1191,7 +1191,7 @@ namespace MapExpansions.World
             return level < 0 || level == coarsest;
         }
 
-        private static Renderer AddBack(BuiltExpansion b, MeshRenderer mr)
+        internal static Renderer AddBack(BuiltExpansion b, MeshRenderer mr)
         {
             var mesh = MeshCarver.BuildBack(mr, BackName + mr.name);
             if (mesh == null) return null;
@@ -1202,6 +1202,8 @@ namespace MapExpansions.World
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var back = go.AddComponent<MeshRenderer>();
             back.sharedMaterials = mr.sharedMaterials;
+            // Rendering layers are independent of GameObject.layer; 0.4.9 uses them for interior lighting.
+            back.renderingLayerMask = mr.renderingLayerMask;
             back.shadowCastingMode = ShadowCastingMode.Off;
             back.receiveShadows = mr.receiveShadows;
             return back;
@@ -1256,6 +1258,8 @@ namespace MapExpansions.World
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterials = r.sharedMaterials;
+                // The shortened plate replaces its source and must respond to the same lights.
+                mr.renderingLayerMask = r.renderingLayerMask;
                 r.enabled = false;
 
                 int colliders = 0;

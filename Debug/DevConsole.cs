@@ -50,6 +50,7 @@ namespace MapExpansions.Debug
     /// mxline ax az bx bz [step] [y]   every surface a ray down from height y (80) meets, sampled along a line
     /// mxray ax ay az bx by bz         every collider a ray from a to b meets, nearest first
     /// mxedges x0 y0 z0 x1 y1 z1 filter open mesh edges inside a world box, as chains, of renderers whose path contains filter
+    /// mxlayercheck                    synthetic renderer substitutions and no-op cut safety (no save/real geometry edits)
     /// mxlight                         directional lights, shadow distance and the render pipeline's light layers
     /// mxhover [use]                   what the player's interaction cast hits now, with layers, and what it hovers;
     ///                                 use presses interact on the hovered object
@@ -148,6 +149,7 @@ namespace MapExpansions.Debug
                     case "mxwall" when parts.Length > 1 && parts[1] == "off": WallOff(); break;
                     case "mxwall" when parts.Length > 6: Wall(V(parts, 1), V(parts, 4), parts.Length > 7 && parts[7] == "loose"); break;
                     case "mxhover": Hover(parts.Length > 1 && parts[1] == "use"); break;
+                    case "mxlayercheck": LightingLayerTest.Run(); break;
                     case "mxlight" when parts.Length > 3: LightsNear(V(parts, 1), parts.Length > 4 ? F(parts[4]) : 8f); break;
                     case "mxlight": Lights(); break;
                     case "mxlod" when parts.Length > 3: Lods(V(parts, 1), parts.Length > 4 ? F(parts[4]) : 3f); break;
