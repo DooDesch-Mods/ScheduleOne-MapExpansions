@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.5] - 2026-12-28
+
+### Fixed
+
+- Dedicated servers without graphics: a map change no longer fails and blocks saving at a map part the server cannot read.
+
 ## [1.9.4] - 2026-12-28
 
 ### Fixed
