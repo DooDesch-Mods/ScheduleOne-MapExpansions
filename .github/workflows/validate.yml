@@ -29,8 +29,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/ScheduleOne-Workspace
-          ref: 3337bde8624d57a4f3d3e526f1b6a5440e65fc59
+          ref: 4de9cee86eb4af7245c9c7682033043c92049dbd
           path: Workspace
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /build/*.props
+            /build/SourceNoticeWeave.cs
+            /compat/GameCompat.cs
+            /l10n/L10n.cs
+            /loader/LoaderCheck.cs
+            /lib/il2cpp/game.version
+            /lib/il2cpp/game/*.dll
+            /lib/il2cpp/melonloader/0Harmony.dll
+            /lib/il2cpp/melonloader/Il2CppInterop.Common.dll
+            /lib/il2cpp/melonloader/Il2CppInterop.Runtime.dll
+            /lib/il2cpp/melonloader/MelonLoader.dll
+            /lib/il2cpp/melonloader/Mono.Cecil.dll
           ssh-key: ${{ secrets.WORKSPACE_TOKEN }}
       - uses: actions/setup-dotnet@v4
         with:

@@ -1,10 +1,10 @@
 {
   "name": "MapExpansions",
-  "version_number": "1.0.0",
+  "version_number": "1.9.4",
   "website_url": "https://github.com/DooDesch-Mods/ScheduleOne-MapExpansions",
   "description": "Framework and API for new map areas and property upgrades in Schedule I. Mods like Based need it.",
   "dependencies": [
-    "LavaGang-MelonLoader-0.7.3"
+    "LavaGang-MelonLoader-0.7.5"
   ],
   "contributors": [
     "DooDesch"
