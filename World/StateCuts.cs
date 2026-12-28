@@ -117,6 +117,8 @@ namespace MapExpansions.World
             // LOD join and the colliders.
             var clock = System.Diagnostics.Stopwatch.StartNew();
             long copyMs = 0, carveMs = 0, lodMs = 0, collidersMs = 0;
+            // Parts in the area whose mesh this machine cannot read; they count as handled, since nothing can change.
+            int unreadRenderers = 0, unreadColliders = 0;
             int scanned = 0, matchedRenderers = 0, untouchedRenderers = 0, matchedColliders = 0, untouchedColliders = 0;
             var samples = new List<(Component Component, string Reason)>(8);
             void Sample(Component c, string reason)
@@ -140,6 +142,13 @@ namespace MapExpansions.World
                         // Its replacement would show up as a plain wall in front of the real one.
                         if (!r.enabled) { hidden++; Sample(r, "renderer disabled"); continue; }
                         if (mr == null) throw new InvalidOperationException($"state cut renderer '{r.name}' is not a MeshRenderer");
+                        // Nothing is drawn without a graphics device, so the renderer stays; every client cuts its own.
+                        var filter = r.GetComponent<MeshFilter>();
+                        if (filter != null && MeshCarver.OnlyOnMissingGpu(filter.sharedMesh))
+                        {
+                            if (areas.Any(a => a.Intersects(r.bounds))) { changed++; unreadRenderers++; }
+                            continue;
+                        }
                     }
                     else if (chain.Layers.Any(l => l.Lease == lease))
                         throw new InvalidOperationException($"state cut '{rule.Key}' reaches '{MeshCarver.Path(r.transform)}' twice");
@@ -236,6 +245,16 @@ namespace MapExpansions.World
                         if (mc.sharedMesh == null) { untouchedColliders++; Sample(c, "mesh collider has no mesh"); continue; }
                         if (mc.attachedRigidbody != null && !mc.attachedRigidbody.isKinematic)
                             throw new InvalidOperationException($"state cut collider '{c.name}' is attached to a moving body");
+                        if (MeshCarver.OnlyOnMissingGpu(mc.sharedMesh))
+                        {
+                            var bounds = SceneIndex.ColliderBounds(mc);
+                            if (!areas.Any(a => a.Intersects(bounds))) continue;
+                            Core.Log.Warning($"state cut: '{b.Id}' '{MeshCarver.Path(mc.transform)}' stays solid on this machine; " +
+                                             "its mesh cannot be read without a graphics device");
+                            changed++;
+                            unreadColliders++;
+                            continue;
+                        }
                         var go = IndependentFrame(b, mc.transform, "MapExpansions state cut collider");
                         lease.Objects.Add(go);
                         var replacement = go.AddComponent<MeshCollider>();
@@ -289,6 +308,8 @@ namespace MapExpansions.World
                 Physics.SyncTransforms();
                 long syncMs = clock.ElapsedMilliseconds - syncAt;
                 long scanMs = renderersMs - copyMs - carveMs - lodMs;
+                if (unreadRenderers + unreadColliders > 0)
+                    Core.Log.Msg($"state cut: '{b.Id}' '{rule.Key}' left {unreadRenderers} renderers and {unreadColliders} colliders as they are (no graphics device)");
                 Core.Log.Msg($"state cut: '{b.Id}' '{rule.Key}' applied {changed} geometry changes from selected source data; visibility-independent replacements active, {hidden} switched-off renderers stay off " +
                              $"({clock.ElapsedMilliseconds} ms: scan of {scanned} of {indexed} parts {scanMs},copy {copyMs}, carve {carveMs}, lod {lodMs}, colliders {collidersMs}, sync {syncMs})");
                 return lease;

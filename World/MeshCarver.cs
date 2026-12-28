@@ -110,6 +110,13 @@ namespace MapExpansions.World
         }
 
         /// <summary>
+        /// Whether the mesh data lies only on a graphics device and this machine has none (a dedicated server started
+        /// without graphics). Reading its buffers then returns zeros without an error.
+        /// </summary>
+        internal static bool OnlyOnMissingGpu(Mesh mesh) =>
+            mesh != null && !mesh.isReadable && SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+
+        /// <summary>
         /// Copies an unreadable mesh through its GPU buffers: same vertex layout, vertex and index data and submeshes,
         /// owned by the build. The copy keeps no CPU data either, so it is cut and drawn on the GPU only.
         /// </summary>
