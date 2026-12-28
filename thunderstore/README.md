@@ -49,4 +49,6 @@ Join the DooDesch Mods Discord: update pings, polls on what comes next, and play
 
 DooDesch API License, see [LICENSE.md](LICENSE.md). Build your own mods against the API. Forks, changes and pull requests are welcome. Publishing or reuploading the mod or a changed copy needs written permission.
 
+This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
+
 If you have fun with it, a like on the [Thunderstore page](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/) really helps other people find it (thumbs up next to Download, you need to be logged in) - ty either way, and lemme know if anything breaks or you've got ideas
