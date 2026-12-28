@@ -2,14 +2,16 @@
 In-game check: a world state whose cut reaches an unreadable mesh applies on a game without a graphics device, as on a
 dedicated server, and saving stays on. The case is the roof of Based's Sweatshop expansion.
 
-Needs a Debug build of Based (`baseddiag`) and this MapExpansions in a test slot started without graphics, with save 5
-of template `played` (the player owns the Sweatshop):
+The game does not load a save when started with -nographics, so the Debug build takes the launch argument
+-mx-pretend-nogpu, which treats unreadable meshes as on a machine without a graphics device.
+
+Needs a Debug build of Based (`baseddiag`) and this MapExpansions in a test slot, with save 5 of template `played`
+(the player owns the Sweatshop):
 
     pwsh -File Workspace/tools/session/session.ps1 -Build _wt-MapExpansions-<topic>,_wt-Based-<topic> -NoApp \
-        "-GameArgs:-batchmode -nographics" -Check _wt-MapExpansions-<topic>/Tests/headless-state-cut.py
+        "-GameArgs:-mx-pretend-nogpu" -Check _wt-MapExpansions-<topic>/Tests/headless-state-cut.py
 
 Checks, each PASS or FAIL:
-  headless   the game has no graphics device
   roof       the third night's roof state applies, with the roof cut left as it is
   no-fail    no world state failed and no save was blocked
   saved      the game saves
@@ -74,8 +76,6 @@ def main():
         lines = run(game, "baseddiag advance", r"sleep cycle \d+ applied|Sleep skipped|held in sleep cycle|" + FAILED)
         print("      night %d: %s" % (night, first(lines, r"sleep cycle|held|skipped|" + FAILED)), flush=True)
     log = text(game)
-    check("headless", bool(first(log, "no graphics device")), "no 'no graphics device' line: start the slot with -nographics"
-          if not first(log, "no graphics device") else "")
     left = first(log, LEFT)
     check("roof", bool(left), left or "no line for the roof cut")
     bad = first(log, FAILED)

@@ -114,7 +114,16 @@ namespace MapExpansions.World
         /// without graphics). Reading its buffers then returns zeros without an error.
         /// </summary>
         internal static bool OnlyOnMissingGpu(Mesh mesh) =>
-            mesh != null && !mesh.isReadable && SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+            mesh != null && !mesh.isReadable && NoGraphicsDevice;
+
+#if DEBUG
+        // The launch argument stands in for a missing graphics device: the game does not load a save without one.
+        private static readonly bool PretendNoGpu =
+            System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-mx-pretend-nogpu") >= 0;
+        private static bool NoGraphicsDevice => PretendNoGpu || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+#else
+        private static bool NoGraphicsDevice => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+#endif
 
         /// <summary>
         /// Copies an unreadable mesh through its GPU buffers: same vertex layout, vertex and index data and submeshes,
