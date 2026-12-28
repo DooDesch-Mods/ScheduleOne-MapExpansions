@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using Il2CppScheduleOne.Core.Localization;
 using Il2CppScheduleOne.Doors;
 using Il2CppScheduleOne.Economy;
 using Il2CppScheduleOne.Interaction;
@@ -115,6 +116,9 @@ namespace MapExpansions.World
                 access.SetParent(doorGo.transform, false);
                 // Without a knock surface the door has no collider, and the player never points at it.
                 var intObj = doorGo.AddComponent<InteractableObject>();
+                // The building is still inactive. Awake needs a default before StaticDoor supplies the knock prompt.
+                intObj._defaultMessage = new LocalizableString();
+                intObj._defaultMessage.SetNonLocalizedString(string.Empty);
                 if (d.Knock) AddKnockSurface(b, d, i, doorGo.transform, intObj);
                 var door = doorGo.AddComponent<StaticDoor>();
                 door.AccessPoint = access;
@@ -127,14 +131,9 @@ namespace MapExpansions.World
             }
             building.Doors = doors;
             go.SetActive(true);
-            // On game 0.4.8 InteractableObject.Awake throws for a component added at runtime, and Unity leaves it
-            // disabled: the player could not knock. Awake runs when the building is switched on above.
             for (int i = 0; i < doors.Length; i++)
                 if (doors[i].IntObj != null && !doors[i].IntObj.enabled)
-                {
-                    doors[i].IntObj.enabled = true;
-                    Core.Log.Msg($"places: '{b.Id}' building '{d.Name}' door {i} switched back on after its Awake failed");
-                }
+                    Core.Log.Warning($"places: '{b.Id}' building '{d.Name}' door {i} is disabled after activation");
 
             var registered = Il2Cpp.GUIDManager.GetObject<NPCEnterableBuilding>(new Il2CppSystem.Guid(guid.ToString()));
             if (registered == null)

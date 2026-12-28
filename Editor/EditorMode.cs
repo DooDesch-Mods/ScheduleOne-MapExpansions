@@ -253,7 +253,7 @@ namespace MapExpansions.Editor
         {
             // The game clears its exit listeners on every scene change, so the listener is put in at each opening.
             DeregisterExit();
-            _exit = (GameInput.ExitDelegate)(Action<ExitAction>)(action =>
+            _exit = (GameInput.ExitDelegate)(Action<Il2CppScheduleOne.ExitAction>)(action =>
             {
                 try
                 {

@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Globalization;
 using HarmonyLib;
+using DooDesch.Compat;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.FX;
 using Il2CppScheduleOne.Map;
@@ -50,6 +51,7 @@ namespace MapExpansions.Debug
     /// mxline ax az bx bz [step] [y]   every surface a ray down from height y (80) meets, sampled along a line
     /// mxray ax ay az bx by bz         every collider a ray from a to b meets, nearest first
     /// mxedges x0 y0 z0 x1 y1 z1 filter open mesh edges inside a world box, as chains, of renderers whose path contains filter
+    /// mxlayercheck                    synthetic renderer substitutions and no-op cut safety (no save/real geometry edits)
     /// mxlight                         directional lights, shadow distance and the render pipeline's light layers
     /// mxhover [use]                   what the player's interaction cast hits now, with layers, and what it hovers;
     ///                                 use presses interact on the hovered object
@@ -148,6 +150,7 @@ namespace MapExpansions.Debug
                     case "mxwall" when parts.Length > 1 && parts[1] == "off": WallOff(); break;
                     case "mxwall" when parts.Length > 6: Wall(V(parts, 1), V(parts, 4), parts.Length > 7 && parts[7] == "loose"); break;
                     case "mxhover": Hover(parts.Length > 1 && parts[1] == "use"); break;
+                    case "mxlayercheck": LightingLayerTest.Run(); break;
                     case "mxlight" when parts.Length > 3: LightsNear(V(parts, 1), parts.Length > 4 ? F(parts[4]) : 8f); break;
                     case "mxlight": Lights(); break;
                     case "mxlod" when parts.Length > 3: Lods(V(parts, 1), parts.Length > 4 ? F(parts[4]) : 3f); break;
@@ -670,7 +673,7 @@ namespace MapExpansions.Debug
                 if (s == null || Vector3.Distance(s.transform.position, c) > radius) continue;
                 n++;
                 Core.Log.Msg($"[dev] mxdoors knock '{PathOf(s.transform, 6)}' at {s.transform.position}: active {s.gameObject.activeInHierarchy}, usable {s.Usable}, " +
-                             $"knock {s.CanKnock}, building '{(s.Building != null ? s.Building.BuildingName : "none")}', interactable {(s.IntObj != null && s.IntObj.enabled)}");
+                             $"knock {s.CanKnock}, building '{(s.Building != null ? NameCompat.BuildingName(s.Building) : "none")}', interactable {(s.IntObj != null && s.IntObj.enabled)}");
             }
             foreach (var r in Object.FindObjectsOfType<Renderer>(false))
             {
@@ -1561,7 +1564,7 @@ namespace MapExpansions.Debug
                 Core.Log.Warning($"[dev] mxhover: no {(im == null ? "InteractionManager" : "PlayerCamera")}");
                 return;
             }
-            int mask = im.Interaction_SearchMask.value;
+            int mask = GameCompat.Get<LayerMask>(im, "InteractionMask", "_interactionMask", "Interaction_SearchMask").value;
             var layers = new List<string>();
             for (int l = 0; l < 32; l++)
                 if ((mask & (1 << l)) != 0) layers.Add(LayerMask.LayerToName(l));

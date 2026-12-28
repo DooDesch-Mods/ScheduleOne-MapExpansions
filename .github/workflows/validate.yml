@@ -1,0 +1,57 @@
+name: Validate changes (no release)
+
+on:
+  push:
+    branches:
+      - 'fix/**'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  headless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Run existing headless regression suite
+        run: dotnet run --project Tests/MapExpansions.Tests.csproj --configuration Release
+  build:
+    # The private Workspace build libraries are available to trusted branches only.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/ScheduleOne-Workspace
+          ref: 4de9cee86eb4af7245c9c7682033043c92049dbd
+          path: Workspace
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /build/*.props
+            /build/SourceNoticeWeave.cs
+            /compat/GameCompat.cs
+            /l10n/L10n.cs
+            /loader/LoaderCheck.cs
+            /lib/il2cpp/game.version
+            /lib/il2cpp/game/*.dll
+            /lib/il2cpp/melonloader/0Harmony.dll
+            /lib/il2cpp/melonloader/Il2CppInterop.Common.dll
+            /lib/il2cpp/melonloader/Il2CppInterop.Runtime.dll
+            /lib/il2cpp/melonloader/MelonLoader.dll
+            /lib/il2cpp/melonloader/Mono.Cecil.dll
+          ssh-key: ${{ secrets.WORKSPACE_TOKEN }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+      - name: Build the release configuration without publishing
+        run: dotnet build MapExpansions.csproj --configuration Release /p:WorkspaceLibPath="$GITHUB_WORKSPACE/Workspace/lib/il2cpp" /p:BuildEditor=false
+      - name: Build the debug regression entry point
+        run: dotnet build MapExpansions.csproj --configuration Debug /p:WorkspaceLibPath="$GITHUB_WORKSPACE/Workspace/lib/il2cpp" /p:BuildEditor=false

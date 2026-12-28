@@ -4,9 +4,9 @@
 
 📖 **API documentation:** [docs.doodesch.de/mods/mapexpansions/api/](https://docs.doodesch.de/mods/mapexpansions/api/)
 
-![Version](https://img.shields.io/badge/version-1.9.3-blue)
+![Version](https://img.shields.io/badge/version-1.9.4-blue)
 ![Game](https://img.shields.io/badge/game-Schedule%20I-purple)
-![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.3+-green)
+![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.5-green)
 [![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de) [![Polyfill](https://polyfill.doomods.com/badge/mapexpansions.svg)](https://polyfill.doomods.com/mod/mapexpansions)
 
 [![MLVScan MapExpansions.dll](https://mlvscan.com/attestations/att_VFZ4rS8v_8_jR2d8zyMGmiId/badge.svg)](https://mlvscan.com/attestations/att_VFZ4rS8v_8_jR2d8zyMGmiId)
@@ -31,11 +31,13 @@ Register an `ExpansionDefinition` in `OnInitializeMelon`:
 - **World states:** named states you switch at runtime and take back, for upgrades that build up over time.
 - **Edits:** hide, cut or copy main-world objects, in code or from a JSON layer.
 
-Declare the dependency with `[assembly: MelonAdditionalDependencies("MapExpansions")]` and add `DooDesch-MapExpansions-1.0.0` to your `manifest.json`. Reference the DLL, do not copy the code.
+Declare the dependency with `[assembly: MelonAdditionalDependencies("MapExpansions")]` and add `DooDesch-MapExpansions-1.9.4` to your `manifest.json`. Reference the DLL, do not copy the code.
 
 ## Requirements
 
-- [MelonLoader](https://melonwiki.xyz/) 0.7.3 or newer
+- Schedule I 0.4.9f5
+- Windows x64 - [.NET 6 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) (x64)
+- [MelonLoader 0.7.5 Open-Beta](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.5)
 
 ## Community
 
@@ -46,7 +48,5 @@ Join the DooDesch Mods Discord: update pings, polls on what comes next, and play
 ## License
 
 DooDesch API License, see [LICENSE.md](LICENSE.md). Build your own mods against the API. Forks, changes and pull requests are welcome. Publishing or reuploading the mod or a changed copy needs written permission.
-
-This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
 
 If you have fun with it, a like on the [Thunderstore page](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/) really helps other people find it (thumbs up next to Download, you need to be logged in) - ty either way, and lemme know if anything breaks or you've got ideas

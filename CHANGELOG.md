@@ -4,6 +4,13 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.4] - 2026-12-28
+
+### Fixed
+
+- Doors on buildings added by mods can show the knock prompt without errors when the world loads.
+- Replacement walls and floors keep the original lighting layers on Schedule I 0.4.9f5.
+
 ## [1.9.3] - 2026-12-25
 
 ### Fixed

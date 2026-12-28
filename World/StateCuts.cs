@@ -117,13 +117,20 @@ namespace MapExpansions.World
             // LOD join and the colliders.
             var clock = System.Diagnostics.Stopwatch.StartNew();
             long copyMs = 0, carveMs = 0, lodMs = 0, collidersMs = 0;
-            int scanned = 0;
+            int scanned = 0, matchedRenderers = 0, untouchedRenderers = 0, matchedColliders = 0, untouchedColliders = 0;
+            var samples = new List<(Component Component, string Reason)>(8);
+            void Sample(Component c, string reason)
+            {
+                // Only a bounded sample is needed when a named cut misses; do not dump the whole scene.
+                if (samples.Count < 8) samples.Add((c, reason));
+            }
             try
             {
                 foreach (var r in rule.Effect == ObjectEffect.Cut ? part.Renderers : Enumerable.Empty<Renderer>())
                 {
                     scanned++;
                     if (r == null || !SceneIndex.MatchesSelfOrAncestor(r.transform, selector, default)) continue;
+                    matchedRenderers++;
                     var mr = r.TryCast<MeshRenderer>();
                     // A renderer another cut already replaced is cut again from the replacement on top, so both openings show.
                     Chains.TryGetValue(r.Pointer, out var chain);
@@ -131,7 +138,7 @@ namespace MapExpansions.World
                     {
                         // A switched-off renderer draws nothing, often a collision helper with a default material.
                         // Its replacement would show up as a plain wall in front of the real one.
-                        if (!r.enabled) { hidden++; continue; }
+                        if (!r.enabled) { hidden++; Sample(r, "renderer disabled"); continue; }
                         if (mr == null) throw new InvalidOperationException($"state cut renderer '{r.name}' is not a MeshRenderer");
                     }
                     else if (chain.Layers.Any(l => l.Lease == lease))
@@ -158,6 +165,8 @@ namespace MapExpansions.World
                         replacement.gameObject.SetActive(false);
                         Object.Destroy(replacement.gameObject);
                         if (outcome == MeshCarver.Outcome.Failed) throw new InvalidOperationException($"state cut renderer '{r.name}' failed; see carver cause above");
+                        untouchedRenderers++;
+                        Sample(r, "renderer has no triangle in cut");
                         // A layer this expansion left after a failed rebuild still shows its opening in the layers above,
                         // so the top has nothing to cut there. The new lease takes that layer over; its removal then
                         // builds the layers above again, which closes the opening.
@@ -211,6 +220,7 @@ namespace MapExpansions.World
                 {
                     scanned++;
                     if (c == null || c.isTrigger || !SceneIndex.MatchesSelfOrAncestor(c.transform, selector, default)) continue;
+                    matchedColliders++;
                     if (CollidersInUse.Contains(c.Pointer)) throw new InvalidOperationException($"another active state already cuts collider '{MeshCarver.Path(c.transform)}'");
                     if (c.TryCast<BoxCollider>() is BoxCollider box)
                     {
@@ -219,10 +229,11 @@ namespace MapExpansions.World
                         if (touched.Count > 1)
                             throw new InvalidOperationException($"state cut box '{MeshCarver.Path(box.transform)}' lies in {touched.Count} areas of '{rule.Key}'; a box collider can be cut by one area");
                         if (touched.Count == 1 && SubtractBox(box, touched[0], lease)) changed++;
+                        else { untouchedColliders++; Sample(c, "box outside cut"); }
                     }
                     else if (c.TryCast<MeshCollider>() is MeshCollider mc)
                     {
-                        if (mc.sharedMesh == null) continue;
+                        if (mc.sharedMesh == null) { untouchedColliders++; Sample(c, "mesh collider has no mesh"); continue; }
                         if (mc.attachedRigidbody != null && !mc.attachedRigidbody.isKinematic)
                             throw new InvalidOperationException($"state cut collider '{c.name}' is attached to a moving body");
                         var go = IndependentFrame(b, mc.transform, "MapExpansions state cut collider");
@@ -235,7 +246,7 @@ namespace MapExpansions.World
                         var outcome = MeshCarver.CarveCollider(replacement, boxes, b, out _);
                         if (outcome == MeshCarver.Outcome.Failed) throw new InvalidOperationException($"state cut collider '{c.name}' failed; see carver cause above");
                         if (outcome == MeshCarver.Outcome.Untouched)
-                        { go.SetActive(false); Object.Destroy(go); continue; }
+                        { go.SetActive(false); Object.Destroy(go); untouchedColliders++; Sample(c, "mesh collider outside cut"); continue; }
                         lease.Colliders.Add((c, c.enabled, mc.sharedMesh, mc.convex));
                         CollidersInUse.Add(c.Pointer);
                         if (c.enabled) CutOff.Add(c.Pointer);
@@ -245,7 +256,33 @@ namespace MapExpansions.World
                     else throw new InvalidOperationException($"state cut collider '{c.name}' is neither box nor mesh");
                 }
                 collidersMs = clock.ElapsedMilliseconds - renderersMs;
-                if (changed == 0) throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area");
+                if (changed == 0)
+                {
+                    // A no-op remains a hard failure. Distinguish missing selector/area candidates from disabled
+                    // graphics and nonintersecting mesh data so the next report can identify the bad source safely.
+                    string outside = "";
+                    if (mainNearby != null && matchedRenderers + matchedColliders == 0)
+                    {
+                        // A named source may have moved out of the cached/actual area, or disappeared altogether.
+                        // Only on a rejected cut, check the full index; this scan never mutates geometry.
+                        int nameMatches = 0;
+                        if (rule.Effect == ObjectEffect.Cut)
+                            foreach (var r in full.Renderers)
+                                if (r != null && SceneIndex.MatchesSelfOrAncestor(r.transform, selector, default))
+                                { nameMatches++; Sample(r, $"outside candidates, enabled {r.enabled}, bounds {r.bounds}"); }
+                        foreach (var c in full.Colliders)
+                            if (c != null && !c.isTrigger && SceneIndex.MatchesSelfOrAncestor(c.transform, selector, default))
+                            { nameMatches++; Sample(c, $"outside candidates, enabled {c.enabled}, bounds {SceneIndex.ColliderBounds(c)}"); }
+                        outside = $"full-index selector matches {nameMatches}; ";
+                    }
+                    string evidence = samples.Count == 0 ? "none" : string.Join("; ", samples.Select(s =>
+                        s.Component == null ? $"gone ({s.Reason})" : $"{MeshCarver.Path(s.Component.transform)} ({s.Reason})"));
+                    throw new InvalidOperationException($"state cut '{rule.Key}' changed no geometry in its area " +
+                        $"(scanned {scanned} of {indexed}; renderers matched {matchedRenderers}, disabled {hidden}, untouched {untouchedRenderers}; " +
+                        $"colliders matched {matchedColliders}, untouched {untouchedColliders}; " +
+                        $"selector '{rule.Name}' parent '{rule.Parent}', area {rule.Area.min}..{rule.Area.max}; " +
+                        $"{outside}samples: {evidence})");
+                }
                 lease.Assets.AddRange(b.Owned.Skip(ownedBefore));
                 foreach (var (source, _, _, _) in lease.Colliders) offColliders.Add(source.Pointer);
                 long syncAt = clock.ElapsedMilliseconds;
