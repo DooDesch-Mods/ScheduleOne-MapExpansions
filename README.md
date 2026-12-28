@@ -34,12 +34,13 @@ Register an `ExpansionDefinition` in `OnInitializeMelon`:
 - **World states:** named states you switch at runtime and take back, for upgrades that build up over time.
 - **Edits:** hide, cut or copy main-world objects, in code or from a JSON layer.
 
-Declare the dependency with `[assembly: MelonAdditionalDependencies("MapExpansions")]` and add `DooDesch-MapExpansions-1.0.0` to your `manifest.json`. Reference the DLL, do not copy the code.
+Declare the dependency with `[assembly: MelonAdditionalDependencies("MapExpansions")]` and add `DooDesch-MapExpansions-1.9.4` to your `manifest.json`. Reference the DLL, do not copy the code.
 
 The map editor lives in `Editor/`. It is a tool for authors and is not part of the package.
 
 ## Requirements
 
+- Schedule I 0.4.9f5
 - [MelonLoader](https://melonwiki.xyz/) 0.7.3 or newer
 
 ## Installation

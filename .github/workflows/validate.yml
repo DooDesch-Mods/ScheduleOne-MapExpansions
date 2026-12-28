@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/ScheduleOne-Workspace
+          ref: 3337bde8624d57a4f3d3e526f1b6a5440e65fc59
           path: Workspace
           ssh-key: ${{ secrets.WORKSPACE_TOKEN }}
       - uses: actions/setup-dotnet@v4

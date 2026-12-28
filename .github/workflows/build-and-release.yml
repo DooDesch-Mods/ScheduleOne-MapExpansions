@@ -35,8 +35,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/ScheduleOne-Workspace
+          ref: 3337bde8624d57a4f3d3e526f1b6a5440e65fc59
           path: Workspace
           ssh-key: ${{ secrets.WORKSPACE_TOKEN }}
+
+      - name: Verify Schedule I 0.4.9f5 references
+        shell: python
+        run: |
+          import hashlib, json, pathlib
+          lib = pathlib.Path("Workspace/lib/il2cpp")
+          marker = json.loads((lib / "game.version").read_text(encoding="utf-8-sig"))
+          if (marker["label"], marker["branch"], marker["assembly"]) != ("0.4.9f5", "il2cpp", "Assembly-CSharp.dll"):
+              raise SystemExit(f"Expected 0.4.9f5 IL2CPP references, found {marker}")
+          actual = hashlib.md5((lib / "game/Assembly-CSharp.dll").read_bytes()).hexdigest()
+          if actual != marker["md5"].lower():
+              raise SystemExit(f"Assembly-CSharp.dll checksum {actual} differs from game.version {marker['md5']}")
 
       # thunderstore/manifest.json is the one list of dependency versions; the Thunderstore upload reads its deps from
       # there. A README that names another version of a DooDesch dependency stops the tag here.
