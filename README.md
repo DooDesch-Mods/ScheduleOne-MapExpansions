@@ -6,7 +6,7 @@
 
 📖 **API documentation:** [docs.doodesch.de/mods/mapexpansions/api/](https://docs.doodesch.de/mods/mapexpansions/api/)
 
-![Version](https://img.shields.io/badge/version-1.9.4-blue)
+![Version](https://img.shields.io/badge/version-1.9.5-blue)
 ![Game](https://img.shields.io/badge/game-Schedule%20I-purple)
 ![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.5-green)
 [![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de) [![Polyfill](https://polyfill.doomods.com/badge/mapexpansions.svg)](https://polyfill.doomods.com/mod/mapexpansions)
@@ -34,7 +34,7 @@ Register an `ExpansionDefinition` in `OnInitializeMelon`:
 - **World states:** named states you switch at runtime and take back, for upgrades that build up over time.
 - **Edits:** hide, cut or copy main-world objects, in code or from a JSON layer.
 
-Declare the dependency with `[assembly: MelonAdditionalDependencies("MapExpansions")]` and add `DooDesch-MapExpansions-1.9.4` to your `manifest.json`. Reference the DLL, do not copy the code.
+Declare the dependency with `[assembly: MelonAdditionalDependencies("MapExpansions")]` and add `DooDesch-MapExpansions-1.9.5` to your `manifest.json`. Reference the DLL, do not copy the code.
 
 The map editor lives in `Editor/`. It is a tool for authors and is not part of the package.
 
