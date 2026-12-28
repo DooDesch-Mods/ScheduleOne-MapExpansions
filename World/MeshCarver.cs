@@ -110,6 +110,22 @@ namespace MapExpansions.World
         }
 
         /// <summary>
+        /// Whether the mesh data lies only on a graphics device and this machine has none (a dedicated server started
+        /// without graphics). Reading its buffers then returns zeros without an error.
+        /// </summary>
+        internal static bool OnlyOnMissingGpu(Mesh mesh) =>
+            mesh != null && !mesh.isReadable && NoGraphicsDevice;
+
+#if DEBUG
+        // The launch argument stands in for a missing graphics device: the game does not load a save without one.
+        private static readonly bool PretendNoGpu =
+            System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-mx-pretend-nogpu") >= 0;
+        private static bool NoGraphicsDevice => PretendNoGpu || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+#else
+        private static bool NoGraphicsDevice => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+#endif
+
+        /// <summary>
         /// Copies an unreadable mesh through its GPU buffers: same vertex layout, vertex and index data and submeshes,
         /// owned by the build. The copy keeps no CPU data either, so it is cut and drawn on the GPU only.
         /// </summary>
