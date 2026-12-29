@@ -5,5 +5,9 @@
   "I'd like to purchase something": "Ich möchte etwas kaufen",
   "How often the source scene is captured in the menu. Values above 1 only test repeatability.": "Wie oft die Quellszene im Menü erfasst wird. Werte über 1 dienen nur dem Test der Wiederholbarkeit.",
   "Saving is off": "Speichern ist aus",
-  "Build items are missing": "Items im Ausbau fehlen"
+  "Build items are missing": "Items im Ausbau fehlen",
+  "Backup is ready": "Sicherung ist fertig",
+  "Reload from main menu": "Neu laden: Hauptmenü",
+  "Saving works again": "Speichern ist an",
+  "Backup in UserData": "Kopie in UserData"
 }

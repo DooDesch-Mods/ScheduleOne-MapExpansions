@@ -11,7 +11,8 @@ namespace MapExpansions.Lifecycle
 {
     /// <summary>
     /// Keeps the save as it is when something saved on a property extension is missing after the load. Saving then would
-    /// drop it for good. The host checks once per load, against the property files the load read.
+    /// drop it for good. The host checks once per load, against the property files the load read. Saving stays off for
+    /// the load that found the loss first and made a copy of the save; a later load with the same loss may save.
     /// </summary>
     internal static class SavedItemGuard
     {
@@ -20,6 +21,9 @@ namespace MapExpansions.Lifecycle
 
         private static bool _checked;
         private static int _missing;
+        private static readonly List<Guid> MissingIds = new();
+        private static bool _allowed, _unchecked;
+        private static string _backup;
         private static Sprite _icon;
         private static float _noticeAt = -1f, _lastNotice = float.MinValue;
 
@@ -28,8 +32,9 @@ namespace MapExpansions.Lifecycle
             var load = Singleton<LoadManager>.InstanceExists ? Singleton<LoadManager>.Instance : null;
             if (load == null || !load.IsGameLoaded || load.IsLoading)
             {
+                // Only a new load or the menu starts over: a second check of the same load would find the copy it just
+                // made and let the save through.
                 if (load != null && load.IsLoading) Reset();
-                _checked = false;
                 return;
             }
             if (!_checked)
@@ -37,7 +42,7 @@ namespace MapExpansions.Lifecycle
                 _checked = true;
                 if (!Il2CppFishNet.InstanceFinder.IsServer) return;
                 try { Check(load.LoadedGameFolderPath); }
-                catch (Exception e) { Core.Log.Error($"saved items: the check after the load failed, saving stays on: {e}"); }
+                catch (Exception e) { Core.Log.Error($"saved items: the check after the load failed: {e}"); }
             }
             if (_noticeAt >= 0f && Time.unscaledTime >= _noticeAt) Notify();
         }
@@ -46,6 +51,9 @@ namespace MapExpansions.Lifecycle
         {
             _checked = false;
             _missing = 0;
+            MissingIds.Clear();
+            _allowed = _unchecked = false;
+            _backup = null;
             _icon = null;
             _noticeAt = -1f;
             _lastNotice = float.MinValue;
@@ -54,7 +62,7 @@ namespace MapExpansions.Lifecycle
         /// <summary>True while a save must not be written; tells the player and the log each time.</summary>
         internal static bool BlockSave()
         {
-            if (_missing == 0) return false;
+            if (_missing == 0 || _allowed) return false;
             Core.Log.Error($"save blocked: {_missing} saved items on property extensions are missing since the load; the save files stay as they are (see the 'saved items' lines above)");
             Notify();
             return true;
@@ -70,8 +78,12 @@ namespace MapExpansions.Lifecycle
                 _noticeAt = -1f;
                 return;
             }
-            notifications.SendNotification(L10n.T("Saving is off"), L10n.T("Build items are missing"), _icon, 15f, true);
-            Core.Log.Msg("saved items: notice 'saving is off' shown");
+            notifications.SendNotification(L10n.T(_allowed ? "Saving works again" : "Saving is off"),
+                L10n.T("Build items are missing"), _icon, 15f, true);
+            if (_allowed) notifications.SendNotification(L10n.T("Backup in UserData"), "MapExpansions", _icon, 15f, false);
+            else if (_backup != null)
+                notifications.SendNotification(L10n.T("Backup is ready"), L10n.T("Reload from main menu"), _icon, 15f, false);
+            Core.Log.Msg($"saved items: notice '{(_allowed ? "saving works again" : "saving is off")}' shown");
             _lastNotice = Time.unscaledTime;
             _noticeAt = -1f;
         }
@@ -108,6 +120,7 @@ namespace MapExpansions.Lifecycle
                 Core.Log.Msg("saved items: no property extension is registered, nothing to check");
                 return;
             }
+            var world = PropertyCodes();
             int checkedItems = 0;
             foreach (var kind in new[] { "Properties", "Businesses" })
             {
@@ -115,26 +128,62 @@ namespace MapExpansions.Lifecycle
                 if (!Directory.Exists(dir)) continue;
                 foreach (var file in Directory.GetFiles(dir, "*.json"))
                 {
-                    try { checkedItems += CheckFile(area, file, kind); }
-                    catch (Exception e) { Core.Log.Error($"saved items: '{file}' cannot be checked: {e}"); }
+                    try { checkedItems += CheckFile(area, world, file, kind); }
+                    catch (Exception e)
+                    {
+                        _unchecked = true;
+                        Core.Log.Error($"saved items: '{file}' cannot be checked: {e}");
+                    }
                 }
             }
             if (_missing == 0)
             {
                 Core.Log.Msg($"saved items: all {checkedItems} saved items on property extensions are there");
+                if (!_unchecked) SaveBackup.Forget(folder);
                 return;
             }
-            Core.Log.Error($"saved items: {_missing} of {checkedItems} saved items on property extensions are missing; saving is off until another save is loaded");
+            string found = $"saved items: {_missing} of {checkedItems} saved items on property extensions are missing";
             _noticeAt = Time.unscaledTime + NoticeDelay;
+            try
+            {
+                _backup = SaveBackup.Covering(folder, MissingIds);
+                _allowed = _backup != null;
+                if (_allowed)
+                {
+                    Core.Log.Warning($"{found} again; saving is on, the save was copied before to '{_backup}'");
+                    return;
+                }
+                _backup = SaveBackup.Create(folder, MissingIds);
+                Core.Log.Error($"{found}; saving is off until the save is loaded again, a copy of the save is in '{_backup}'");
+            }
+            catch (Exception e) { Core.Log.Error($"{found}; the backup of the save failed, saving stays off: {e}"); }
         }
 
-        private static int CheckFile(Area area, string file, string kind)
+        // A file of a property the world does not have is kept by the save as it is (see World/Properties.cs).
+        private static HashSet<string> PropertyCodes()
+        {
+            var codes = new HashSet<string>();
+            var properties = Il2CppScheduleOne.Property.Property.Properties;
+            for (int i = 0; properties != null && i < properties.Count; i++)
+                if (properties[i] != null) codes.Add(properties[i].PropertyCode);
+            var businesses = Il2CppScheduleOne.Property.Business.Businesses;
+            for (int i = 0; businesses != null && i < businesses.Count; i++)
+                if (businesses[i] != null) codes.Add(businesses[i].PropertyCode);
+            return codes;
+        }
+
+        private static int CheckFile(Area area, HashSet<string> world, string file, string kind)
         {
             var root = JsonNode.Parse(File.ReadAllText(file));
             // The game skips business data in the property folder, so nothing of it is expected in the world.
             if (kind == "Properties" && (string)root?["DataType"] == "BusinessData") return 0;
             if (root?["Objects"] is not JsonArray objects) return 0;
             string property = (string)root["PropertyCode"];
+            if (property == null || !world.Contains(property))
+            {
+                Core.Log.Msg($"saved items: the property '{property}' of '{file}' is not in the world; its file is kept and not checked");
+                return 0;
+            }
             int count = 0;
             foreach (var entry in objects)
             {
@@ -164,6 +213,7 @@ namespace MapExpansions.Lifecycle
                 count++;
                 if (Il2Cpp.GUIDManager.GetObject<BuildableItem>(new Il2CppSystem.Guid(itemGuid.ToString())) != null) continue;
                 _missing++;
+                MissingIds.Add(itemGuid);
                 if (_icon == null) _icon = definition.Icon;
                 Core.Log.Error($"saved items: '{itemId}' ({itemGuid}) of '{property}' is missing; grid '{grid ?? surface}', expansion '{where}'");
             }

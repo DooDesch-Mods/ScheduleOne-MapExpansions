@@ -5,5 +5,9 @@
   "I'd like to purchase something": "我想买点东西",
   "How often the source scene is captured in the menu. Values above 1 only test repeatability.": "菜单中源场景的截取频率。大于 1 的值仅用于测试重复性。",
   "Saving is off": "无法存档",
-  "Build items are missing": "扩建区域的物品丢失"
+  "Build items are missing": "扩建区域的物品丢失",
+  "Backup is ready": "已备份存档",
+  "Reload from main menu": "请从主菜单重新载入",
+  "Saving works again": "可以存档了",
+  "Backup in UserData": "备份在 UserData"
 }
