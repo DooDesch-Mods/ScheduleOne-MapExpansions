@@ -473,6 +473,7 @@ namespace MapExpansions.World
                 if (!p.Written || p.Probe.x < 0 || p.Contested) continue;
                 try
                 {
+                    SpoilProbe(mc, p);
                     if (LogProbe(mc, p, why)) continue;
                     lost = true;
                     var at = TexelCentre(mc, p.Probe);
@@ -511,6 +512,41 @@ namespace MapExpansions.World
 
         [System.Diagnostics.Conditional("DEBUG")]
         private static void Detail(string message) => Core.Log.Msg(message);
+
+#if DEBUG
+        private static string _spoil;
+
+        /// <summary>
+        /// Dev console: stands in for a writer no hook sees. While set, the probe texel of every state whose owner holds
+        /// <paramref name="owner"/> is lowered before each read-back; "off" ends it.
+        /// </summary>
+        internal static void Spoil(string owner)
+        {
+            _spoil = owner == "off" ? null : owner;
+            if (_spoil != null)
+            {
+                VerifyTimes.Clear();
+                VerifyTimes.Add(Time.unscaledTime + 1f);
+            }
+            Core.Log.Msg($"[dev] mxcover mask spoil: {(_spoil ?? "off")}");
+        }
+#endif
+
+        [System.Diagnostics.Conditional("DEBUG")]
+        private static void SpoilProbe(MaskController mc, StatePatch p)
+        {
+#if DEBUG
+            if (_spoil == null || !p.Owner.Contains(_spoil)) return;
+            var low = new Texture2D(1, 1, TextureFormat.RGFloat, false, true);
+            try
+            {
+                low.SetPixel(0, 0, new Color(0f, 0f, 0f, 0f));
+                low.Apply(false, false);
+                Graphics.CopyTexture(low, 0, 0, 0, 0, 1, 1, mc._maskRenderTexture, 0, 0, p.Probe.x, p.Probe.y);
+            }
+            finally { UnityEngine.Object.Destroy(low); }
+#endif
+        }
 
         /// <summary>
         /// Queues a refresh of the game's CPU copy of the mask, read by its height and cover queries. The game's
