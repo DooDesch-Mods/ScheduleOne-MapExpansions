@@ -4,6 +4,10 @@
   "I'd like a hair cut": "Vorrei tagliarmi i capelli",
   "I'd like to purchase something": "Vorrei comprare qualcosa",
   "How often the source scene is captured in the menu. Values above 1 only test repeatability.": "Quante volte la scena di origine viene acquisita nel menu. Valori sopra 1 servono solo a testare la ripetibilità.",
-  "Saving is off": "Salvataggio disattivato",
-  "Build items are missing": "Mancano oggetti"
+  "Saving is off": "Salvataggio spento",
+  "Build items are missing": "Mancano oggetti",
+  "Backup is ready": "Copia pronta",
+  "Reload from main menu": "Ricarica dal menu",
+  "Saving works again": "Si salva di nuovo",
+  "Backup in UserData": "Copia in UserData"
 }
