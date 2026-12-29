@@ -174,7 +174,10 @@ def whole_case(game):
     shutil.rmtree(game.save)
     shutil.copytree(GOOD, game.save)
     game.forget_log()
-    game.bridge("load_save", {"slot": 5})
+    # The game counts as busy loading while the menu is still coming up.
+    deadline = time.time() + 60
+    while "BUSY" in game.bridge("load_save", {"slot": 5}) and time.time() < deadline:
+        time.sleep(3)
     print(game.s1("wait-ready", "--timeout", "200").strip()[-200:], flush=True)
     summary = game.wait_log(SUMMARY, 60)
     check("good-nothing-missing", summary is not None and summary.group(2) is not None,
