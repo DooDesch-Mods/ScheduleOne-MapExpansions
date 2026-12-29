@@ -191,8 +191,11 @@ def whole_case(game):
     objects = read(written)["Objects"] if os.path.exists(written) else []
     annex = [item_id(o) for o in objects if base_of(o).get("GridGUID") == ANNEX]
     total = len(room_objects(GOOD))
-    check("good-saves", len(objects) == total and "packagingstation" in annex and "save blocked" not in game.new_log(),
-          "%d of %d objects written, %d on the annex grid" % (len(objects), total, len(annex)))
+    jar = any(item_id(o) == "packagingstation" and "jar" in json.dumps(o) for o in objects)
+    text = game.new_log()
+    check("good-no-block", "save blocked" not in text and "notice 'saving is off'" not in text, "no refusal and no notice")
+    check("good-saves", len(objects) == total and len(annex) == 6 and jar,
+          "motelroom.json written with %d of %d objects, %d on the annex grid, station holds a jar: %s" % (len(objects), total, len(annex), jar))
 
 
 def main():
