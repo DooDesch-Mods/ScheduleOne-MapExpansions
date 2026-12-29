@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.7] - 2026-12-29
+
+### Changed
+
+- If items in a property expansion fail to load, the game now stops saving and tells you, so they stay in your save.
+
 ## [1.9.6] - 2026-12-29
 
 ### Fixed
