@@ -179,6 +179,10 @@ namespace MapExpansions.Lifecycle
         private static readonly Dictionary<(string expansion, string state), WorldStateDefinition> Definitions = new();
         private static readonly HashSet<string> UnplacedDormantLogged = new(StringComparer.Ordinal);
 
+        /// <summary>The property extensions of every known state, built or not.</summary>
+        internal static IEnumerable<(string expansion, PropertyExtensionDefinition extension)> AllPropertyExtensions() =>
+            Definitions.SelectMany(d => d.Value.PropertyExtensions.Select(p => (d.Key.expansion, p)));
+
         internal static string Desired(string id) => Selections.TryGetValue(id, out var value) ? value : null;
         internal static bool IsApplied(string id) => BuildPipeline.Get(id) != null && !Failures.ContainsKey(id) &&
             (Desired(id) == null ? !Active.ContainsKey(id) : Active.TryGetValue(id, out var a) && !a.Broken && a.State.Id == Desired(id));
@@ -903,6 +907,7 @@ namespace MapExpansions.Lifecycle
         {
             Selections.Clear();
             Failures.Clear();
+            SavedItemGuard.Reset();
             WorldStateReplication.Reset();
             Core.Log.Msg("world state: save selections reset in menu");
         }
@@ -939,7 +944,7 @@ namespace MapExpansions.Lifecycle
         {
             private static bool Prefix()
             {
-                if (Failures.Count == 0) return true;
+                if (Failures.Count == 0) return !SavedItemGuard.BlockSave();
                 Core.Log.Error("save blocked: required world state failed, preserving existing property object data: " + string.Join("; ", Failures.Values));
                 return false;
             }

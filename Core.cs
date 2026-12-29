@@ -53,6 +53,7 @@ namespace MapExpansions
             World.SwitchedLamps.Tick();
             World.Shops.Tick();
             World.StatePaint.Tick();
+            SavedItemGuard.Tick();
         }
 
         public override void OnFixedUpdate()
