@@ -19,7 +19,8 @@ namespace MapExpansions.World
     /// are spread over frames. The game re-copies the baked map whenever a camp modification toggles
     /// (<c>UpdateMaskMap</c>) and once at load, so every live write is applied again after each copy. Under IL2CPP
     /// native callers can bypass a Harmony hook, so a written texel is also read back a few times after each write and
-    /// the writes are applied again when it lost its value.
+    /// the writes are applied again when it lost its value. A texel that keeps losing it has another writer: after
+    /// <see cref="MaxRewrites"/> the state is left alone and its rain is hidden around the camera instead.
     /// </para>
     /// </summary>
     internal static class RainMask
@@ -35,6 +36,9 @@ namespace MapExpansions.World
 
         /// <summary>Seconds after a write at which one written texel is read back to catch a copy no hook saw.</summary>
         private static readonly float[] VerifyDelays = { 2f, 10f, 30f };
+
+        /// <summary>Rewrites of one state after a failed read-back, before the check gives up on it.</summary>
+        private const int MaxRewrites = 2;
 
         /// <summary>Seconds a CPU copy refresh waits for a running conversion before it starts anyway.</summary>
         private const float ConversionWaitLimit = 10f;
@@ -58,6 +62,11 @@ namespace MapExpansions.World
             /// <summary>A texel this patch raised and the value it wrote there; x is -1 when it raised none.</summary>
             internal Vector2Int Probe = new(-1, -1);
             internal float ProbeValue;
+
+            /// <summary>Rewrites after a failed read-back since the last write with a known cause.</summary>
+            internal int Rewrites;
+            /// <summary>Something no hook sees keeps overwriting the roofs; the state counts as not held.</summary>
+            internal bool Contested;
 
             internal bool Written;
             internal bool Failed;
@@ -161,6 +170,8 @@ namespace MapExpansions.World
                 p.MeasuredRows = 0;
                 p.Probe = new Vector2Int(-1, -1);
                 p.Written = false;
+                p.Rewrites = 0;
+                p.Contested = false;
                 p.AddedFrame = Time.frameCount;
                 marked++;
                 Core.Log.Msg($"rain mask: {p.Owner} overlaps {gone.Owner}; measured again once that state's geometry is gone");
@@ -210,7 +221,7 @@ namespace MapExpansions.World
             foreach (var patch in Patches)
             {
                 if (!patch.Area.Contains(xz)) continue;
-                if (!patch.Written) return false;
+                if (!patch.Written || patch.Contested) return false;
                 any = true;
             }
             return any;
@@ -275,6 +286,7 @@ namespace MapExpansions.World
                 if (Write(mc, p, reason)) written++;
             }
             if (written == 0) return;
+            Core.Log.Msg($"rain mask: {written} states written ({reason})");
             RequestCpuRefresh(reason);
             float now = Time.unscaledTime;
             VerifyTimes.Clear();
@@ -321,7 +333,7 @@ namespace MapExpansions.World
                 p.Written = true;
                 _reapplies++;
                 var min = mc.MinMaxHeight;
-                Core.Log.Msg($"rain mask: {p.Owner} written ({reason}): texels x {t.x}..{t.xMax - 1}, y {t.y}..{t.yMax - 1} ({t.width}x{t.height}), " +
+                Detail($"rain mask: {p.Owner} written ({reason}): texels x {t.x}..{t.xMax - 1}, y {t.y}..{t.yMax - 1} ({t.width}x{t.height}), " +
                              $"{raised} raised to the roofs, mask before {Height(min, bakedMin):0.00}..{Height(min, bakedMax):0.00} m");
                 if (raised > 0) LogProbe(mc, p, "after the write");
                 return true;
@@ -392,7 +404,7 @@ namespace MapExpansions.World
                 p.MeasuredRows = end;
                 p.MeasureFrames++;
                 if (end < t.height) return false;
-                Core.Log.Msg($"rain mask: {p.Owner} measured {w}x{t.height} texels over x {p.Area.xMin:0.0}..{p.Area.xMax:0.0}, z {p.Area.yMin:0.0}..{p.Area.yMax:0.0} " +
+                Detail($"rain mask: {p.Owner} measured {w}x{t.height} texels over x {p.Area.xMin:0.0}..{p.Area.xMax:0.0}, z {p.Area.yMin:0.0}..{p.Area.yMax:0.0} " +
                              $"in {p.MeasureFrames} frames; {p.Hits} rays hit");
                 return true;
             }
@@ -436,7 +448,7 @@ namespace MapExpansions.World
             bool ok = r >= p.ProbeValue - 1e-4f;
             string verdict = !ok ? "lost" : r > p.ProbeValue + 1e-4f ? "match (raised higher by another write)" : "match";
             var world = TexelCentre(mc, p.Probe);
-            Core.Log.Msg($"rain mask: {p.Owner} read back {when}: texel ({p.Probe.x}, {p.Probe.y}) at x {world.x:0.00}, z {world.y:0.00} holds R {r:0.0000} ({Height(range, r):0.00} m), " +
+            Detail($"rain mask: {p.Owner} read back {when}: texel ({p.Probe.x}, {p.Probe.y}) at x {world.x:0.00}, z {world.y:0.00} holds R {r:0.0000} ({Height(range, r):0.00} m), " +
                          $"written {p.ProbeValue:0.0000} ({Height(range, p.ProbeValue):0.00} m): {verdict}");
             return ok;
         }
@@ -448,26 +460,92 @@ namespace MapExpansions.World
             return new Vector2((texel.x + 0.5f) / mask.width * world - world / 2f, (texel.y + 0.5f) / mask.height * world - world / 2f);
         }
 
-        /// <summary>Reads back each written state's probe texel and writes them all again when one lost its value.</summary>
+        /// <summary>
+        /// Reads back each written state's probe texel and writes the states again that lost it. A copy of the baked map
+        /// loses all of them; writes only raise, so the states that kept theirs stay as they are.
+        /// </summary>
         private static void Verify(MaskController mc, string why)
         {
+            var rewrite = new List<string>();
             bool lost = false;
             foreach (var p in Patches)
             {
-                if (!p.Written || p.Probe.x < 0) continue;
+                if (!p.Written || p.Probe.x < 0 || p.Contested) continue;
                 try
                 {
-                    if (!LogProbe(mc, p, why)) lost = true;
+                    SpoilProbe(mc, p);
+                    if (LogProbe(mc, p, why)) continue;
+                    lost = true;
+                    var at = TexelCentre(mc, p.Probe);
+                    if (p.Rewrites >= MaxRewrites)
+                    {
+                        p.Contested = true;
+                        Core.Log.Warning($"rain mask: {p.Owner} lost its roofs at x {at.x:0.00}, z {at.y:0.00} again after {MaxRewrites} rewrites; " +
+                                         "something else writes the rain mask. It is left as it is, and the rain in that state is hidden only around the camera");
+                        continue;
+                    }
+                    p.Rewrites++;
+                    p.Written = false;
+                    rewrite.Add($"{p.Owner} at x {at.x:0.00}, z {at.y:0.00} ({p.Rewrites} of {MaxRewrites})");
                 }
                 catch (Exception e)
                 {
                     Core.Log.Error($"rain mask: reading back {p.Owner} failed ({why}); the mask is not checked: {e}");
                 }
             }
-            if (!lost) return;
-            Core.Log.Msg($"rain mask: the game copied its baked mask without a hook firing ({why}); writing {Patches.Count} states again");
-            foreach (var p in Patches) p.Written = false;
+            // Every scheduled check passed: the next loss counts from zero again.
+            if (!lost && VerifyTimes.Count == 0) ResetRewrites();
+            if (rewrite.Count == 0) return;
+            Core.Log.Msg($"rain mask: roofs lost without a hook firing ({why}), writing again: {string.Join("; ", rewrite)}");
             WriteAll(mc, "copy without hook");
+        }
+
+        /// <summary>A write with a known cause, or a passed check, starts the count of rewrites again.</summary>
+        private static void ResetRewrites()
+        {
+            foreach (var p in Patches)
+            {
+                p.Rewrites = 0;
+                p.Contested = false;
+            }
+        }
+
+        [System.Diagnostics.Conditional("DEBUG")]
+        private static void Detail(string message) => Core.Log.Msg(message);
+
+#if DEBUG
+        private static string _spoil;
+
+        /// <summary>
+        /// Dev console: stands in for a writer no hook sees. While set, the probe texel of every state whose owner holds
+        /// <paramref name="owner"/> is lowered before each read-back; "off" ends it.
+        /// </summary>
+        internal static void Spoil(string owner)
+        {
+            _spoil = owner == "off" ? null : owner;
+            if (_spoil != null)
+            {
+                VerifyTimes.Clear();
+                VerifyTimes.Add(Time.unscaledTime + 1f);
+            }
+            Core.Log.Msg($"[dev] mxcover mask spoil: {(_spoil ?? "off")}");
+        }
+#endif
+
+        [System.Diagnostics.Conditional("DEBUG")]
+        private static void SpoilProbe(MaskController mc, StatePatch p)
+        {
+#if DEBUG
+            if (_spoil == null || !p.Owner.Contains(_spoil)) return;
+            var low = new Texture2D(1, 1, TextureFormat.RGFloat, false, true);
+            try
+            {
+                low.SetPixel(0, 0, new Color(0f, 0f, 0f, 0f));
+                low.Apply(false, false);
+                Graphics.CopyTexture(low, 0, 0, 0, 0, 1, 1, mc._maskRenderTexture, 0, 0, p.Probe.x, p.Probe.y);
+            }
+            finally { UnityEngine.Object.Destroy(low); }
+#endif
         }
 
         /// <summary>
@@ -509,7 +587,7 @@ namespace MapExpansions.World
             {
                 mc.ConvertHeightToArray();
                 _cpuRefreshes++;
-                Core.Log.Msg($"rain mask: game CPU copy of the mask refreshed in frame {Time.frameCount} ({reasons})");
+                Detail($"rain mask: game CPU copy of the mask refreshed in frame {Time.frameCount} ({reasons})");
             }
             catch (Exception e)
             {
@@ -541,6 +619,7 @@ namespace MapExpansions.World
                 return;
             }
             Core.Log.Msg($"rain mask: the game copied its baked mask ({by}); writing {live} states again");
+            ResetRewrites();
             foreach (var p in Patches) p.Written = false;
             WriteAll(mc, by);
         }
@@ -561,7 +640,7 @@ namespace MapExpansions.World
             var centre = TexelCentre(mc, texel);
             string live = Physics.Raycast(new Vector3(centre.x, RayTop, centre.y), Vector3.down, out var hit, RayTop - range.x, RoofMask, QueryTriggerInteraction.Ignore)
                 ? $"{Height(range, Mathf.InverseLerp(range.x, range.y, hit.point.y)):0.00} m" : "none";
-            var states = string.Join(", ", Patches.Select(p => $"{p.Owner} {(p.Failed ? "failed" : p.Skipped ? "skipped" : p.Written ? "written" : p.Heights != null ? "measuring" : "pending")}"));
+            var states = string.Join(", ", Patches.Select(p => $"{p.Owner} {(p.Failed ? "failed" : p.Skipped ? "skipped" : p.Contested ? "contested" : p.Written ? "written" : p.Heights != null ? "measuring" : "pending")}"));
             return $"rain mask: x {x:0.00}, z {z:0.00} = texel ({texel.x}, {texel.y}) of {mask.width}x{mask.height} {mask.graphicsFormat}: R {c.r:0.0000} ({Height(range, c.r):0.00} m), G {c.g:0.0000}; " +
                    $"game CPU copy {cpu:0.00} m; live roof {live}; {Patches.Count} states [{states}], {_reapplies} writes, {_cpuRefreshes} CPU copy refreshes";
         }
@@ -654,6 +733,10 @@ namespace MapExpansions.World
                         Core.Log.Msg($"rain mask: SetModificationState ran; nothing to check, {why}");
                         return;
                     }
+                    // A camp toggle is a known writer, so a state given up on before is written and checked again.
+                    foreach (var p in Patches)
+                        if (p.Contested) p.Written = false;
+                    ResetRewrites();
                     Verify(mc, "after SetModificationState");
                 }
                 catch (Exception e) { Core.Log.Error($"rain mask: checking the mask after SetModificationState failed: {e}"); }
