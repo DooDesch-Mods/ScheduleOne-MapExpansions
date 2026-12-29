@@ -26,7 +26,10 @@ overlap at x -178..-174:
   without hook
 - one refresh of the game's CPU copy per frame at most, over the whole run
 
-    python Tests/rain-mask.py --slot mptest5 [--shots DIR] [--no-enter] [--sections sweatshop,overlap]
+Section cap: `mxcover mask spoil` overwrites the wing's probe texel before each read-back, as a writer no hook sees
+would. The state is written again twice, one warning follows, then nothing. The hooked writes keep working after it.
+
+    python Tests/rain-mask.py --slot mptest5 [--shots DIR] [--no-enter] [--sections sweatshop,overlap,cap]
 """
 import argparse
 import os
@@ -264,6 +267,30 @@ def overlap(run):
               bool(audit) and " 0 stale" in audit[0] and " 0 missing" in audit[0], audit[0] if audit else "no audit line")
 
 
+def cap(run):
+    """An unseen writer on the probe texel costs two rewrites and one warning, and a later state write is normal again."""
+    run.cmd("setowned sweatshop", wait=1.0)
+    log = run.cmd("baseddiag phase complete", wait=6.0)
+    time.sleep(12.0)                    # the read-backs at 2 and 10 s of that write run first
+    window = run.mark()
+    answer = run.cmd("mxcover mask spoil " + OWNER, wait=1.0)
+    if not run.check("spoil command answered", any("mxcover mask spoil: " + OWNER in l for l in answer), ""):
+        return
+    time.sleep(40.0)
+    lines = run.lines(window)
+    rounds = [l for l in lines if "writing again" in l]
+    gave_up = [l for l in lines if "something else writes the rain mask" in l]
+    run.check("two rewrites, then it stops", len(rounds) == 2, "%d rewrite rounds in 40 s" % len(rounds))
+    run.check("one warning names the state", len(gave_up) == 1 and OWNER in gave_up[0],
+              gave_up[0].split("] ", 1)[-1][:220] if gave_up else "no warning")
+    run.cmd("mxcover mask spoil off", wait=1.0)
+    run.cmd("baseddiag phase none", wait=5.0)
+    log = run.cmd("baseddiag phase complete", wait=6.0)
+    time.sleep(3.0)
+    wing, _, line = run.mask(*WING)
+    run.check("after the warning a new write raises the wing again", wing is not None and wing >= ROOF_MIN, line.split("] ", 1)[-1])
+
+
 def cpu_refreshes(run):
     """At most one refresh of the game's CPU copy per frame, over the whole session log."""
     path = run.g.log_path()
@@ -276,7 +303,7 @@ def cpu_refreshes(run):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--slot", default="mptest5")
+    ap.add_argument("--slot", default=os.environ.get("S1_SLOT", "mptest5"))
     ap.add_argument("--shots", default="")
     ap.add_argument("--no-enter", dest="enter", action="store_false", default=True)
     ap.add_argument("--sections", default="sweatshop,overlap")
@@ -290,6 +317,8 @@ def main():
     if "overlap" in sections:
         run.cmd("setweather heavyrain", wait=1.0)
         overlap(run)
+    if "cap" in sections:
+        cap(run)
     cpu_refreshes(run)
     return run.summary()
 
