@@ -4,6 +4,14 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.8] - 2026-12-29
+
+### Fixed
+
+- Saving could stay off for good when an expansion item never loads. Now your save is copied first; load it again to save.
+- The copy is in `UserData/MapExpansions/SaveBackups`. Saving after that reload removes the missing items from your save.
+- Save notices are no longer cut off in French, Italian, Japanese, Portuguese and Spanish.
+
 ## [1.9.7] - 2026-12-29
 
 ### Changed
