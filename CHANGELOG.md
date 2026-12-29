@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.6] - 2026-12-29
+
+### Fixed
+
+- Rain mask log spam gone: a co-op friend's game no longer rewrites the roofs of new rooms every 2 seconds.
+
 ## [1.9.5] - 2026-12-28
 
 ### Fixed
