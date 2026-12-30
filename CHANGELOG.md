@@ -4,6 +4,12 @@ All notable changes to MapExpansions are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to Semantic Versioning.
 
+## [1.9.9] - 2026-12-30
+
+### Fixed
+
+- Parts built with skip construction, such as the Bungalow sunroom's glass frames, no longer stay invisible until a reload.
+
 ## [1.9.8] - 2026-12-29
 
 ### Fixed
