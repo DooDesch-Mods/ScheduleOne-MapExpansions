@@ -123,6 +123,7 @@ namespace MapExpansions.World
 
             var go = Object.Instantiate(src.gameObject, templates);
             go.name = d.Name;
+            CulledShadows.Restore(src, go, $"property '{d.Id}'");
             var scale = d.Mirrored ? new Vector3(-1f, 1f, 1f) : Vector3.one;
             go.transform.localScale = scale;
             var c = new Copy
@@ -511,6 +512,7 @@ namespace MapExpansions.World
             }
             var poster = Object.Instantiate(src.ListingPoster.gameObject, templates).transform;
             poster.name = $"PropertyListing {d.Name}";
+            CulledShadows.Restore(src.ListingPoster, poster.gameObject, poster.name);
             int below = Copies.Count(c => c.Poster != null && c.Def.Template == d.Template) + 1;
             pos = src.ListingPoster.position + Vector3.down * (0.42f * below);
             rot = src.ListingPoster.rotation;

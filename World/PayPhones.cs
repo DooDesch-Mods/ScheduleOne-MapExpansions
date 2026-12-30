@@ -127,6 +127,7 @@ namespace MapExpansions.World
             // Built under the inactive holder, so nothing of the copy wakes before it stands in place.
             var go = Object.Instantiate(template.gameObject, holder);
             go.name = stripped.name;
+            CulledShadows.Restore(template, go, go.name);
             try
             {
                 if (go.GetComponentsInChildren<NetworkObject>(true).Length > 0)
