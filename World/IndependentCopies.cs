@@ -13,7 +13,7 @@ namespace MapExpansions.World
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterials = source.sharedMaterials;
-            mr.shadowCastingMode = source.shadowCastingMode;
+            mr.shadowCastingMode = CulledShadows.ModeOf(source);
             mr.receiveShadows = source.receiveShadows;
             mr.renderingLayerMask = source.renderingLayerMask;
             mr.lightProbeUsage = source.lightProbeUsage;

@@ -350,6 +350,7 @@ namespace MapExpansions.World
             go.name = src.name;
             try
             {
+                CulledShadows.Restore(src, go, $"'{b.Id}' {owner} '{d.Id}'");
                 WakeColliders(b, d, owner, src, go);
                 WakeRenderers(b, d, owner, src, go);
                 if (d.VisualOnly && !InstanceFinder.IsServer) WakeUnspawned(b, d, owner, src, go);

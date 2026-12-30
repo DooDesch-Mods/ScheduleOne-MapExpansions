@@ -115,6 +115,7 @@ namespace MapExpansions.World
             {
                 var copy = Object.Instantiate(source.gameObject, root.transform);
                 copy.name = def.Id;
+                CulledShadows.Restore(source, copy, $"dock '{def.Id}'");
                 copy.transform.SetPositionAndRotation(def.At.Position, Quaternion.Euler(0, def.At.Yaw, 0));
                 copy.transform.localScale = source.transform.lossyScale;
                 var dock = copy.GetComponent<LoadingDock>();

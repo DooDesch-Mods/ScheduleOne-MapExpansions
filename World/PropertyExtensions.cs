@@ -363,6 +363,7 @@ namespace MapExpansions.World
             var key = new Coordinate(coord.X, coord.Y);
             var go = Object.Instantiate(template.gameObject, grid.transform);
             go.name = $"MapExpansions.{expansion}.{extension}.Tile.{coord.X}.{coord.Y}";
+            CulledShadows.Restore(template, go, go.name);
             go.transform.localPosition = new Vector3(coord.X * Grid.TileSize, 0f, coord.Y * Grid.TileSize);
             var tile = go.GetComponent<Tile>();
             if (tile == null) { Object.Destroy(go); throw new InvalidOperationException("cloned tile has no Tile component"); }

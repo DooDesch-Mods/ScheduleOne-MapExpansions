@@ -152,7 +152,7 @@ namespace MapExpansions.World
             var used = new Material[subs];
             for (int s = 0; s < subs; s++) used[s] = s < mats.Length ? mats[s] : mats[mats.Length - 1];
             r.sharedMaterials = new Il2CppReferenceArray<Material>(used);
-            r.shadowCastingMode = mr.shadowCastingMode;
+            r.shadowCastingMode = CulledShadows.ModeOf(mr);
             r.receiveShadows = mr.receiveShadows;
             r.renderingLayerMask = mr.renderingLayerMask;
             r.lightProbeUsage = mr.lightProbeUsage;
